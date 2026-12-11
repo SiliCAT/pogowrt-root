@@ -1,0 +1,17 @@
+#!/bin/sh
+sleep 8
+/bin/sh /.exitrd/exitrd/support/collect T05_SERVICES
+printf 'ExitRD F02c.04 native marker\n' > /exitrd-native-marker
+echo "EXITRD_MARKER_WRITE_RC=$?"
+sha256sum /exitrd-native-marker /overlay/p1-root/upper/exitrd-native-marker
+case_id=$(cat /.exitrd/exitrd/support/scenario)
+echo "EXITRD_F03B_STABLE_CASE=$case_id"
+if [ "$case_id" = B01 ]; then
+    ubus -t 2 call service set '{"name":"exitrd-write","instances":{"instance1":{"command":["/.exitrd/exitrd/support/worker","write"],"term_timeout":120}}}'
+    echo "EXITRD_F03B_REGISTER_RC=$?"
+    i=0
+    while [ ! -f /.exitrd/exitrd/worker-ready ] && [ "$i" -lt 10 ]; do sleep 1; i=$((i+1)); done
+    if [ -f /.exitrd/exitrd/worker-ready ]; then cat /.exitrd/exitrd/worker-ready; echo; else echo EXITRD_F03B_READY_UNAVAILABLE; fi
+fi
+echo EXITRD_CONTROLLED_REBOOT_REQUEST
+exec /.exitrd/exitrd/support/exit-transaction reboot
