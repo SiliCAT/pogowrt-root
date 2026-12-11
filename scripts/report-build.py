@@ -16,6 +16,9 @@ STORAGE_OPTIONS = [
     "MMC", "MMC_BLOCK", "MMC_MVSDIO", "FAT_FS", "VFAT_FS",
     "NLS_CODEPAGE_437", "NLS_ISO8859_1", "BLK_DEV_LOOP",
     "F2FS_FS", "XFS_FS", "SQUASHFS", "OVERLAY_FS",
+    "USB", "USB_EHCI_HCD", "USB_EHCI_HCD_ORION", "USB_XHCI_HCD",
+    "USB_XHCI_PCI", "USB_XHCI_PLATFORM", "USB_XHCI_PCI_RENESAS",
+    "USB_UAS", "SCSI", "SCSI_COMMON", "BLK_DEV_SD",
 ]
 
 IMAGEBUILDER_PATTERN = "openwrt-imagebuilder-*kirkwood-generic.Linux-x86_64.tar.zst"
@@ -111,7 +114,7 @@ def main():
             "CONFIG_GRACE_PERIOD": "y or m", "CONFIG_DNS_RESOLVER": "y or m",
             "CONFIG_F2FS_FS_XATTR": "y",
         })
-        busybox_requirements = {f"CONFIG_{key}": "y" for key in ["CMP", "STAT", "FEATURE_STAT_FORMAT", "SWITCH_ROOT", "CHROOT"]}
+        busybox_requirements = {f"CONFIG_{key}": "y" for key in ["CMP", "STAT", "FEATURE_STAT_FORMAT", "SWITCH_ROOT", "CHROOT", "READLINK", "FEATURE_READLINK_FOLLOW"]}
         for name, pattern, requirements in [
             ("kernel", "build_dir/target-arm_xscale_musl_eabi/linux-kirkwood_generic/linux-6.12.*/.config", kernel_requirements),
             ("busybox", "build_dir/target-arm_xscale_musl_eabi/busybox-default/busybox-1.37.*/.config", busybox_requirements),

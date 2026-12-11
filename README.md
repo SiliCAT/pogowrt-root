@@ -40,7 +40,7 @@ tests/                      使用临时数据验证辅助工具
 | `configs/packages/base.list` | 基础软件包，每行一个名称；源码构建选为 `y`，IB 组装时也安装 |
 | `configs/ib-extra.config` | 为 IB 额外编译的软件包，目前为 `CONFIG_PACKAGE_luci=m` |
 | `configs/kernel.config` | 内建 LIO 核心、块设备后端、iSCSI target |
-| `files/sbin/sd-init` | 早期 SD 启动入口，权限为 0755 |
+| `files/sbin/sd-init` | USB（默认）/ MMC 通用早期启动入口，权限为 0755 |
 
 软件包选择包含 blkid、losetup、util-linux flock、loop、VFAT、F2FS、XFS、USB 存储、LVM 工具及 NFSv4 客户端。NFSv4 使用 `kmod-fs-nfs-v4` 和 `nfs-utils-v4`，依赖由 OpenWrt 配置系统展开。
 
@@ -50,9 +50,33 @@ tests/                      使用临时数据验证辅助工具
 
 对普通软件包，`y` 表示编译并安装进基础镜像，`m` 表示编译成包供后续使用。LuCI 在额外片段中选为 `m`，由完整构建编译并纳入 standalone IB；基础镜像不因该项选择而安装 LuCI。依赖可能被其他选择提升为 `y`，最终值由报告记录。`ib-extra.config` 不放设备、内核或 BusyBox 选项。
 
-NFSv4 本轮只作为镜像中的可用能力选入。已有 `sd-init` 保持审阅版本：只读挂载 LABEL=BOOT 的 MMC/FAT 分区，然后交接到 FAT 内的 `/boot/init`；实际运行路径为 `/boot/boot/init`。网络初始化、NFS 挂载、远程镜像的 loop 挂载和根目录交接留待后续修订配套启动脚本。
+NFSv4 作为镜像中的可用能力选入。通用 V4 早期启动入口仍为 `/sbin/sd-init`（v0.2），通过内核命令行选择启动介质，只读挂载匹配的 LABEL=BOOT FAT 分区，再交接给 FAT 内部 `/boot/init`（运行路径 `/boot/boot/init`）。两种 Layout 继续使用 BOOT_DEV / BOOT_MNT=/boot，无需感知 USB 或 MMC。
 
-FAT 上的 `boot/init`、`boot/uEnv.txt` 尚未纳入本仓库。SD 卡制作、UBOOT/NAND 操作、LIO LUN 服务编排及实机验收属于后续工作。
+### V4 通用启动约定
+
+| 内核参数 | 行为 |
+|---|---|
+| `rdinit=/sbin/sd-init`，未指定 pogowrt.boot | USB（默认，不回退到 MMC） |
+| `pogowrt.boot=usb` | USB |
+| `pogowrt.boot=mmc` | MMC/SD，原有 SD 启动环境需显式传参 |
+| `pogowrt.boot_uuid=XXXX-XXXX` | 可选 FAT UUID，在所选介质内进一步限制 LABEL=BOOT（不区分十六进制大小写） |
+
+不固定 USB 端口、控制器 PCI ID、设备序号或 UUID，不按 sdX 名称推断 USB；通过 sysfs 祖先 subsystem 区分 USB/MMC，排除 SATA/iSCSI 等非 USB SCSI 磁盘。加载驱动后完整扫描 15 秒以容纳异步枚举；发现多个匹配、参数重复/非法、未找到匹配、挂载/脚本检查失败时进入维修循环，不自动跨介质回退。仅接受分区上的 VFAT LABEL=BOOT；全盘无分区 FAT 不在本次契约。扫描窗口不能保证发现任意迟到或热插拔设备；多启动盘应显式指定唯一 UUID，克隆 UUID 仍有歧义。该参数由 U-Boot 或其它加载器提供，未指定 UUID 时只能保证选定介质内唯一匹配，不能凭空证明就是加载内核的那一分区。
+
+显式基础包增加 kmod-usb2、kmod-usb3、kmod-usb-xhci-pci-renesas、kmod-usb-storage-uas，依赖展开 USB core、EHCI、xHCI core/PCI/platform、SCSI 及 BOT/UAS；早期按介质加载驱动，允许内建或不适用的控制器，记录模块加载错误，实际设备发现和 FAT 挂载仍必须成立。Renesas 特定型号可能需要外部 renesas_usb_fw.mem，固定版本驱动包不自带该文件；未添加来源/许可未核验的固件，也不主动烧写控制器。Linux USB3 支持不等于 U-Boot 支持 USB3 端口启动。
+
+通用手工引导契约（具体 U-Boot 环境、loadaddr、命令版本与自动引导入口由设备管理员决定）：
+
+```
+if usb start; then
+    if fatload usb ${usb_bootpart} ${loadaddr} /openwrt/lio-uImage; then
+        setenv bootargs ${pogowrt_bootargs} rdinit=/sbin/sd-init pogowrt.boot=usb
+        bootm ${loadaddr}
+    fi
+fi
+```
+
+以上仅示例：usb_bootpart（例如 0:1）、loadaddr、pogowrt_bootargs（含本机所需 console 等参数且不含重复 rdinit/pogowrt.boot）由现有引导环境设置；只有成功加载镜像才执行 bootm。可将此片段接入现有 autoboot/uenvcmd，不假定所有版本的 U-Boot 都自动读取 uEnv.txt。不能直接覆盖各机器现有 bootargs 或 bootcmd；MMC 使用相应 mmc 设备和 pogowrt.boot=mmc。仓库不修改 U-Boot/NAND，不提供绑定某一实验机的 saveenv 操作；自动引导必须由现有 U-Boot 启动策略调用本入口。更新 sd-init 需重新源码构建 lio-uImage，旧版 SD bootargs 需迁移。FAT 上 Layout 脚本由 layouts/ 提供，boot/uEnv.txt 的部署由具体引导环境决定。实机冷启动、USB2/USB3/BOT/UAS、MMC 及双介质回归仍待验证。
 
 ## 固定版本
 
