@@ -1,6 +1,6 @@
 # single-fat-loop-exitrd — 实验 Layout
 
-**F02a 设计入口；未提供可执行 init，禁止作为 /boot/init 部署。**
+**F02b Host Runtime Bundle 构建入口；未提供可执行 init，禁止作为 /boot/init 部署。**
 
 工程契约：[ExitRD v0.2](../../docs/research/exitrd/controlled-architecture-v0.2.md)。现有 single-fat-loop/init v0.1（blob 42c3349ab9b22f36d1343cc7d4687f76d4aaf35e）保持冻结。该目录与生产 Layout 无自动接入关系。
 
@@ -20,3 +20,7 @@
 | maintenance | 失败阶段和真实剩余挂载的只读查询，串口人工操作设计独立验证 |
 
 这些是职责名称，不是现有可调用文件。最终部署包格式与 runtime 放置方式待 F02b 实现决定；不改旧固件、不增加无必要的 FAT 文件。Management Root 暂定 /.exitrd（实验 /.f07 不作为正式接口）；路径仅是候选命名，必须记录挂载身份。保留原版业务 /boot,/rom,/overlay 路径及原生 procd。第一阶段只实现冻结输入的工程回归，不扩展到任意发行版。禁止将 research 下 Helper、固定 QEMU /dev/sda 及注入参数直接复制到物理机。
+
+## F02b 构建
+
+[Runtime Bundle v1 契约](runtime-contract.md)。独立工作流 `build-exitrd-runtime.yml` 生成与冻结 RootFS 配套的 runtime.tar.gz；构建产物不是启动介质，不得作为可部署 Layout 使用。F02c 才实现目标侧装载与 Live Root 核验。

@@ -1,0 +1,94 @@
+name: ExitRD F02b Runtime Bundle
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-exitrd-runtime.yml'
+      - 'layouts/single-fat-loop-exitrd/build-runtime.py'
+      - 'layouts/single-fat-loop-exitrd/report-runtime.py'
+      - 'layouts/single-fat-loop-exitrd/test-runtime.py'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare host tools
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd"
+          mkdir -p "$out/evidence"
+          git rev-parse HEAD > "$out/evidence/source-commit.txt"
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update 2>&1 | tee "$out/evidence/apt-update.log"
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends \
+            binutils squashfs-tools python3 2>&1 | tee "$out/evidence/apt-install.log"
+          { python3 --version; readelf --version; unsquashfs -version; } > "$out/evidence/tools.txt" 2>&1
+      - name: Test construction program
+        run: |
+          set -euo pipefail
+          python3 layouts/single-fat-loop-exitrd/test-runtime.py 2>&1 | tee "$RUNNER_TEMP/exitrd/evidence/unit-tests.log"
+      - name: Retrieve exact frozen PogoWrt RootFS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48826882184" > "$out/evidence/rootfs-run.json"
+          jq -e '.conclusion=="success" and .head_sha=="6cb642edc9c16acf5101f0d5a451b0a323481a85"' "$out/evidence/rootfs-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16545636077" > "$out/evidence/rootfs-artifact.json"
+          jq -e '.digest=="sha256:1e8a419c99cf00280cffdeefb0fe13170f11487daa4a7d74ef57522fe4f24bfd"' "$out/evidence/rootfs-artifact.json"
+          gh run download 48826882184 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-rootfs-48826882184-1 --dir "$out/download"
+          printf '%s  %s\n' aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629 \
+            "$out/download/pogowrt/pogowrt-root-aligned.squashfs" | sha256sum -c - | tee "$out/evidence/rootfs-checksum.log"
+      - name: Construct independent A and B bundles
+        id: generate
+        run: |
+          set -euo pipefail
+          umask 022
+          out="$RUNNER_TEMP/exitrd"
+          image="$out/download/pogowrt/pogowrt-root-aligned.squashfs"
+          for n in A B; do
+            sudo -n unsquashfs -no-xattrs -no-progress -processors 2 -d "$out/source-$n" "$image" 2>&1 | tee "$out/evidence/extract-$n.log"
+            python3 layouts/single-fat-loop-exitrd/build-runtime.py --root "$out/source-$n" --image "$image" --out "$out/$n" 2>&1 | tee "$out/evidence/generate-$n.log"
+            cp "$out/$n/manifest.json" "$out/evidence/manifest-$n.json"
+            cp "$out/$n/residency.list" "$out/evidence/residency-$n.txt"
+          done
+          sha256sum "$out/A/runtime.tar.gz" "$out/B/runtime.tar.gz" | tee "$out/evidence/archives.sha256"
+          mkdir "$out/delivery"
+          cp "$out/A/runtime.tar.gz" "$out/delivery/"
+          (cd "$out/delivery" && sha256sum runtime.tar.gz > runtime.tar.gz.sha256)
+      - name: Report source and runtime observations
+        if: steps.generate.outcome == 'success'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd"
+          python3 layouts/single-fat-loop-exitrd/report-runtime.py --a "$out/A" --b "$out/B" --root "$out/source-A" | tee "$out/evidence/runtime-report.json"
+      - name: Upload independent runtime bundle
+        if: steps.generate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-runtime-f02b-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/exitrd/delivery/runtime.tar.gz
+            ${{ runner.temp }}/exitrd/delivery/runtime.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload host evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-runtime-f02b-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/exitrd/evidence/
+          if-no-files-found: error
+          retention-days: 30
