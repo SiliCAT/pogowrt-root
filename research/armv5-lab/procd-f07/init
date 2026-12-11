@@ -1,0 +1,18 @@
+#!/bin/busybox sh
+set -eu
+bb=/bin/busybox
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+trap 'echo F07_BOOTSTRAP_ERROR; while :; do /bin/busybox sleep 1; done' EXIT
+[ "$$" = 1 ]
+"$bb" mount -t devtmpfs devtmpfs /dev
+"$bb" mount -t proc proc /proc
+"$bb" mount -t sysfs sysfs /sys
+"$bb" mkdir /ram
+"$bb" mount -t tmpfs -o mode=0755,size=32m tmpfs /ram
+"$bb" cp -a /bin /lib /usr /sbin /f07 /ram/
+"$bb" mkdir -p /ram/dev /ram/proc /ram/sys /ram/storage/boot /ram/storage/rom /ram/storage/upper /ram/sysroot
+"$bb" mount -o move /dev /ram/dev
+"$bb" mount -o move /proc /ram/proc
+"$bb" mount -o move /sys /ram/sys
+trap - EXIT
+exec "$bb" switch_root /ram /bin/busybox sh /f07/stage2

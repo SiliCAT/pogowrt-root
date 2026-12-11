@@ -1,0 +1,4 @@
+#!/bin/sh
+# Observation only; no reverse pivot or storage algorithm here.
+/bin/sh /.f07/f07/collect T07_K90_ENTRY > /.f07/dev/console 2>&1
+exec /rom/etc/init.d/umount "$@"

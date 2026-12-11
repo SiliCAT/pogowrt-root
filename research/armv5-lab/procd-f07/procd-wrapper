@@ -1,0 +1,4 @@
+#!/bin/sh
+# R01 only. Preserve all arguments and inherited WDTFD, PREINIT, etc.
+exec /.f07/lib/ld-musl-arm.so.1 --library-path /.f07/lib:/.f07/usr/lib \
+    --argv0 /sbin/procd /.f07/sbin/procd "$@"

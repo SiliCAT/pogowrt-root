@@ -1,0 +1,8 @@
+#!/bin/sh
+# Do not hold the native runqueue's output pipe open.
+case "$1" in
+    boot|start)
+        /bin/sh /.f07/f07/stable </dev/null >/.f07/dev/console 2>&1 &
+        ;;
+esac
+exit 0

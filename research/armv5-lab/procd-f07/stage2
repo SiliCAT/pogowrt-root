@@ -1,0 +1,71 @@
+#!/bin/busybox sh
+set -eu
+bb=/bin/busybox
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+trap 'echo F07_STAGE2_ERROR; while :; do /bin/busybox sleep 1; done' EXIT
+[ "$$" = 1 ]
+mode=$("$bb" cat /f07/mode)
+case "$mode" in R00|R01|R02|R03) ;; *) exit 2;; esac
+echo "F07_GROUP=$mode T01_RAM_ROOT"
+"$bb" cat /proc/self/mountinfo
+i=0
+while [ ! -b /dev/sda ] && [ "$i" -lt 30 ]; do "$bb" sleep 1; i=$((i+1)); done
+[ -b /dev/sda ]
+"$bb" mount -t vfat -o rw /dev/sda /storage/boot
+/bin/loop-lab attach /dev/loop0 /storage/boot/openwrt/pogowrt.squashfs ro
+/bin/loop-lab attach /dev/loop1 /storage/boot/openwrt/overlay.img rw
+"$bb" mount -t squashfs -o ro /dev/loop0 /storage/rom
+"$bb" mount -t ext4 -o rw /dev/loop1 /storage/upper
+"$bb" mkdir -p /storage/upper/p1-root/upper /storage/upper/p1-root/work
+"$bb" mount -t overlay -o lowerdir=/storage/rom,upperdir=/storage/upper/p1-root/upper,workdir=/storage/upper/p1-root/work overlay /sysroot
+"$bb" mkdir -p /sysroot/.f07 /sysroot/boot /sysroot/rom /sysroot/overlay /sysroot/dev /sysroot/proc /sysroot/sys /sysroot/tmp
+# Common lab adaptations only; original rootfs bytes remain unchanged.
+"$bb" cp /f07/mount_root /sysroot/sbin/mount_root
+"$bb" cp /f07/01_f07-observe /sysroot/lib/preinit/01_f07-observe
+"$bb" cp /f07/S99zz-f07 /sysroot/etc/rc.d/S99zz-f07
+# Replace symlink rather than follow it and modify the stock script.
+"$bb" rm /sysroot/etc/rc.d/K90umount
+"$bb" cp /f07/K90umount /sysroot/etc/rc.d/K90umount
+"$bb" chmod 0755 /sysroot/sbin/mount_root /sysroot/etc/rc.d/S99zz-f07 /sysroot/etc/rc.d/K90umount
+case "$mode" in
+    R00) ;;
+    R01)
+        "$bb" cp /f07/procd-wrapper /sysroot/sbin/procd
+        "$bb" chmod 0755 /sysroot/sbin/procd
+        ;;
+    R02)
+        while IFS= read -r p; do "$bb" mount -o bind "/$p" "/sysroot/$p"; done < /f07/objects
+        ;;
+    R03)
+        for p in sbin/init sbin/procd lib/libc.so; do
+            "$bb" mount -o bind "/$p" "/sysroot/$p"
+        done
+        ;;
+esac
+# Use native visible paths; retain original virtual mounts in management root.
+"$bb" mount -o move /storage/boot /sysroot/boot
+"$bb" mount -o move /storage/rom /sysroot/rom
+"$bb" mount -o move /storage/upper /sysroot/overlay
+cd /
+"$bb" pivot_root /sysroot /sysroot/.f07
+cd /
+echo "F07_GROUP=$mode T02_FORWARD_PIVOT"
+# Native init will establish live proc/sys/dev/tmp itself.
+# Use retained proc for pre-init observation.
+cat /.f07/proc/self/mountinfo
+for p in sbin/init sbin/procd lib/libc.so usr/lib/libjson-c.so.5.4.0; do
+    /.f07/bin/busybox stat -L -c '%d %i %n' "/$p" "/.f07/$p"
+done
+unset INITRAMFS PREINIT WDTFD
+trap - EXIT
+case "$mode" in
+    R01)
+        exec /.f07/lib/ld-musl-arm.so.1 --library-path /.f07/lib:/.f07/usr/lib \
+            --argv0 /sbin/init /.f07/sbin/init
+        ;;
+    R03)
+        export LD_LIBRARY_PATH=/.f07/lib:/.f07/usr/lib
+        exec /sbin/init
+        ;;
+    *) exec /sbin/init ;;
+esac
