@@ -311,3 +311,60 @@ jobs:
             ${{ runner.temp }}/exitrd-p06.tar.gz.sha256
           if-no-files-found: error
           retention-days: 30
+
+  patchless-joint:
+    name: J01-08 P03 + P06 / FAT RO probes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout research source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Runner observation and source identity
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-joint-evidence"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          cp -a research/exitrd "$out/source"
+          bash research/exitrd/experiments/observe-runner.sh 2>&1 | tee "$out/runner.log"
+      - name: Compile static PID1 prototype
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-joint-evidence"
+          cc -std=c11 -Os -Wall -Wextra -Werror -static \
+            research/exitrd/src/pid1-joint.c -o "$out/pid1-joint" 2>&1 | tee "$out/compile.log"
+      - name: Independent static artifact observation
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-joint-evidence"
+          bash research/exitrd/experiments/observe-artifact.sh "$out/pid1-joint" 2>&1 | tee "$out/artifact.log"
+
+      - name: Independent active experiments
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-joint-evidence"
+          sudo -n bash research/exitrd/tests/run-joint.sh "$out/pid1-joint" "$out" 2>&1 | tee "$out/experiments.log"
+      - name: Package evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p exitrd-joint-evidence
+          tar -czf exitrd-joint.tar.gz exitrd-joint-evidence
+          sha256sum exitrd-joint.tar.gz | tee exitrd-joint.tar.gz.sha256
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-joint-amd64
+          path: |
+            ${{ runner.temp }}/exitrd-joint.tar.gz
+            ${{ runner.temp }}/exitrd-joint.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
