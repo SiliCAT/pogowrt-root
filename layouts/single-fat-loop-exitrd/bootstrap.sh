@@ -96,6 +96,29 @@ for fs in ext4 squashfs overlay; do
     fs_registered "$fs"
     echo "EXITRD_EARLY_FS $fs registered"
 done
+# EXT4 on Linux 6.12 allocates the CRC32C shash at mount time.
+# Registration is stronger than a module filename or successful modprobe.
+crc32c_ready() {
+    [ -r /proc/crypto ] || return 1
+    "$bb" awk '
+      $1=="name" {name=$3;tested=0;external=0}
+      $1=="selftest" {tested=($3=="passed")}
+      $1=="internal" {external=($3=="no")}
+      $1=="type"&&$3=="shash"&&name=="crc32c"&&tested&&external {ok=1}
+      END{exit !ok}
+    ' /proc/crypto
+}
+stage=prepare-crc32c
+if ! crc32c_ready; then
+    # Use the kernel's algorithm alias first; fallback to the generic provider
+    # in the matching early module tree. Do not depend on softdep processing.
+    modprobe -v crypto-crc32c || :
+    if ! crc32c_ready; then
+        modprobe -v crc32c_generic
+    fi
+fi
+crc32c_ready
+echo EXITRD_EARLY_CRC32C_READY
 echo EXITRD_EARLY_CAPABILITIES_READY
 stage=move
 "$bb" mount -o move /boot /exitrd-ram/storage/boot

@@ -53,6 +53,21 @@ done
 for fs in ext4 squashfs overlay; do
     "$bb" awk -v fs="$fs" '$NF==fs{ok=1} END{exit !ok}' /proc/filesystems
 done
+# EXT4 on Linux 6.12 allocates the CRC32C shash at mount time.
+# Registration is stronger than a module filename or successful modprobe.
+crc32c_ready() {
+    [ -r /proc/crypto ] || return 1
+    "$bb" awk '
+      $1=="name" {name=$3;tested=0;external=0}
+      $1=="selftest" {tested=($3=="passed")}
+      $1=="internal" {external=($3=="no")}
+      $1=="type"&&$3=="shash"&&name=="crc32c"&&tested&&external {ok=1}
+      END{exit !ok}
+    ' /proc/crypto
+}
+stage=storage-crc32c
+crc32c_ready
+echo EXITRD_STAGE2_CRC32C_READY
 stage=loop-prepare
 for n in loop0 loop1; do
     [ -r "/sys/class/block/$n/dev" ]
