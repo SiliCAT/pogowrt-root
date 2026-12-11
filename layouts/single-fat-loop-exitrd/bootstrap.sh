@@ -1,6 +1,6 @@
 #!/bin/sh
-# F02c.03 engineering candidate. Render to FAT /boot/init by package builder.
-# Stage2 in this experimental package is test-only, not a production init.
+# F05 H01 engineering candidate. Render to FAT /boot/init by package builder.
+# Stage2 remains test-only, not a production init.
 set -eu
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
 unset LD_LIBRARY_PATH LD_PRELOAD
@@ -61,6 +61,42 @@ done
 printf '%s\n' "$BOOT_DEV" > /exitrd-ram/exitrd/boot-dev
 printf '%s\n' "$boot_mm" > /exitrd-ram/exitrd/boot-mm
 printf '%s\n' "$boot_id" > /exitrd-ram/exitrd/boot-mount-id
+# H01: the layout owns its capabilities, not the transport selector.
+# Prepare them while the original initramfs module tree is still available.
+stage=early-devices
+[ ! -L "$BOOT_DEV" ] && [ -b "$BOOT_DEV" ] || exit 1
+[ "$("$bb" stat -L -c '%t:%T' "$BOOT_DEV")" = "$(printf '%x:%x' "${boot_mm%:*}" "${boot_mm#*:}")" ]
+for spec in console:5:1 null:1:3; do
+    name=${spec%%:*}
+    mm=${spec#*:}
+    [ ! -L "/dev/$name" ] && [ -c "/dev/$name" ] || exit 1
+    [ "$("$bb" stat -L -c '%t:%T' "/dev/$name")" = "$mm" ]
+done
+stage=prepare-loop
+if [ ! -r /sys/class/block/loop0/dev ] || [ ! -r /sys/class/block/loop1/dev ]; then
+    # Never unload an already resident driver to manufacture the two roles.
+    [ ! -d /sys/module/loop ]
+    modules="/lib/modules/$(uname -r)"
+    [ -f "$modules/loop.ko" ]
+    insmod "$modules/loop.ko" max_loop=2
+fi
+for n in loop0 loop1; do
+    IFS=: read -r major minor < "/sys/class/block/$n/dev"
+    [ -n "$major" ] && [ -n "$minor" ] || exit 1
+    echo "EXITRD_EARLY_LOOP $n dev=$major:$minor"
+done
+stage=prepare-filesystems
+fs_registered() {
+    "$bb" awk -v fs="$1" '$NF==fs{ok=1} END{exit !ok}' /proc/filesystems
+}
+for fs in ext4 squashfs overlay; do
+    if ! fs_registered "$fs"; then
+        modprobe -v "$fs"
+    fi
+    fs_registered "$fs"
+    echo "EXITRD_EARLY_FS $fs registered"
+done
+echo EXITRD_EARLY_CAPABILITIES_READY
 stage=move
 "$bb" mount -o move /boot /exitrd-ram/storage/boot
 "$bb" mount -o move /dev /exitrd-ram/dev

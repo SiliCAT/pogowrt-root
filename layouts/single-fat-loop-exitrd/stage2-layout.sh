@@ -1,5 +1,5 @@
 #!/bin/sh
-# F05.03–04 candidate startup without automatic exit hooks; frozen lab only.
+# F05 H01 candidate startup without automatic exit hooks; frozen lab only.
 set -eu
 bb=/bin/busybox
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
@@ -41,10 +41,19 @@ for p in "$boot/openwrt/pogowrt.squashfs" "$boot/openwrt/overlay.img"; do
     [ ! -L "$p" ] && [ -f "$p" ] && [ -s "$p" ] || exit 1
 done
 (cd "$boot/openwrt"; "$bb" sha256sum -c "$support/rootfs.sha256")
-stage=storage-rw
-"$bb" mount -t vfat -o remount,rw "$bootdev" "$boot"
-mount_state "$boot" "$bootid" "$bootmm" vfat rw
-stage=loop
+# H01: recheck the prepared capabilities after switch_root, while FAT is RO.
+stage=storage-capabilities
+[ "$("$bb" stat -L -c '%t:%T' "$bootdev")" = "$(printf '%x:%x' "${bootmm%:*}" "${bootmm#*:}")" ]
+for spec in console:5:1 null:1:3; do
+    name=${spec%%:*}
+    mm=${spec#*:}
+    [ ! -L "/dev/$name" ] && [ -c "/dev/$name" ] || exit 1
+    [ "$("$bb" stat -L -c '%t:%T' "/dev/$name")" = "$mm" ]
+done
+for fs in ext4 squashfs overlay; do
+    "$bb" awk -v fs="$fs" '$NF==fs{ok=1} END{exit !ok}' /proc/filesystems
+done
+stage=loop-prepare
 for n in loop0 loop1; do
     [ -r "/sys/class/block/$n/dev" ]
     IFS=: read -r major minor < "/sys/class/block/$n/dev"
@@ -54,7 +63,14 @@ for n in loop0 loop1; do
         "$bb" mknod "/dev/$n" b "$major" "$minor"
     fi
     [ "$("$bb" stat -L -c '%t:%T' "/dev/$n")" = "$(printf '%x:%x' "$major" "$minor")" ]
+    IFS= read -r loop_size < "/sys/class/block/$n/size"
+    [ "$loop_size" = 0 ] && [ ! -e "/sys/class/block/$n/loop/backing_file" ] || exit 1
 done
+echo EXITRD_STAGE2_CAPABILITIES_READY
+stage=storage-rw
+"$bb" mount -t vfat -o remount,rw "$bootdev" "$boot"
+mount_state "$boot" "$bootid" "$bootmm" vfat rw
+stage=loop
 "$tool" attach /dev/loop0 "$boot/openwrt/pogowrt.squashfs" ro
 "$tool" attach /dev/loop1 "$boot/openwrt/overlay.img" rw
 loop0mm=$("$bb" cat /sys/class/block/loop0/dev)
@@ -81,6 +97,18 @@ observe "$support/verify-live" /sysroot / "$support/verify-plan.tsv"
 stage=prepare-handoff
 [ ! -e /sysroot/.exitrd ] && [ ! -L /sysroot/.exitrd ]
 for p in .exitrd boot rom overlay dev proc sys tmp; do safe_dir "/sysroot/$p"; done
+# Native init may reopen the live console before coldplug creates its /dev.
+# Keep the early management console separate and retain any valid live node.
+stage=live-console
+[ ! -L /sysroot/dev/console ]
+if [ ! -c /sysroot/dev/console ]; then
+    [ ! -e /sysroot/dev/console ]
+    "$bb" mknod /sysroot/dev/console c 5 1
+    "$bb" chmod 0600 /sysroot/dev/console
+fi
+[ "$("$bb" stat -L -c '%t:%T' /sysroot/dev/console)" = 5:1 ]
+echo EXITRD_LIVE_CONSOLE_READY
+stage=prepare-handoff
 printf '%s\n' "$bootid $bootmm $romid $loop0mm $upperid $loop1mm $rootid $rootmm" > /exitrd/storage.state
 # Persistent wrapper follows original layout's atomic install concept.
 # No experimental preinit or automatic shutdown hooks in this package.
