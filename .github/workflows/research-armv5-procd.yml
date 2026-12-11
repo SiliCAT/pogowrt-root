@@ -6,7 +6,7 @@ on:
       kernel_run_id:
         description: Successful ARMv5 Lab Kernel Build run ID
         required: true
-        default: '48729595219'
+        default: '48735025004'
         type: string
 
 permissions:
@@ -47,9 +47,9 @@ jobs:
           sha256sum -c SHA256SUMS
           grep -Fx '6.12.71-armv5lab' kernelrelease
           printf '%s  %s\n' \
-            7d815690bd2ac8bb1e6294a522de938b1c76982d00ff8634a1c6fd830a020405 zImage \
+            582e6dead1232dda4d56f84d24e2ecc1e19c77dc0b354728c67f92c4003c9d30 zImage \
             c206bc0262f5573d19b640473b989c6b72a35b3171c70ff33add562e951cd216 versatile-pb.dtb \
-            96afc2f7ce47e095fe26d054569ef9274da8247e15f0fa6971aef369515291be config | sha256sum -c -
+            e267b8435dacbc94ed6c082bf80b6a2a6db85694d118b78679306785f032327d config | sha256sum -c -
       - name: Prepare isolated Runner tools
         run: |
           set -euo pipefail
