@@ -6,10 +6,27 @@ trap 'echo N07_FAILED=K-wrapper > /.lab-runtime/dev/console' EXIT
 exec > /.lab-runtime/dev/console 2>&1
 echo N_SHUTDOWN_SCRIPT=YES
 mode=$(cat /lab/mode)
-ubpid=$(ubus -t 2 call service list '{"name":"ubus"}' | jsonfilter -e '@.ubus.instances.instance1.pid')
+# Capture the query separately: a successful jsonfilter cannot hide a failed RPC.
+if ubjson=$(ubus -t 2 call service list '{"name":"ubus"}'); then
+    query_rc=0
+else
+    query_rc=$?
+fi
+echo "N07_UBUS_QUERY_RC=$query_rc"
+[ "$query_rc" -eq 0 ]
+printf '%s\n' "$ubjson"
+ubpid=$(printf '%s\n' "$ubjson" | jsonfilter -e '@.ubus.instances.instance1.pid')
 case "$ubpid" in ''|*[!0-9]*) exit 1;; esac
 [ "$ubpid" -gt 1 ]
-# Delete the managed ubusd instance, not merely kill a respawning daemon.
-ubus -t 2 call service delete '{"name":"ubus"}'
+# Verify the queried PID really is the original ubusd executable before deleting it.
+/.lab-runtime/bin/n07-helper verify-ubusd "$ubpid"
+# The response can race with removal of the daemon carrying that response.
+# Do not infer success from the RPC status; require the independent exit check.
+if ubus -t 2 call service delete '{"name":"ubus"}'; then
+    delete_rc=0
+else
+    delete_rc=$?
+fi
+echo "N07_UBUS_DELETE_RC=$delete_rc"
 trap - EXIT
-exec /.lab-runtime/bin/n07-helper native "$mode" "$ubpid"
+exec /.lab-runtime/bin/n07-helper native "$mode" "$ubpid" "$delete_rc"

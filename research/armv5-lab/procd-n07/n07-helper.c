@@ -199,15 +199,85 @@ static void mount_absent(const char *path) {
     }
     fclose(f); need(count==0,"old-root mounts remain");
 }
-static void native(const char *mode,const char *ubus_pid) {
+/* Check the real executable, not just the command name or a stale PID. */
+static pid_t parse_pid(const char *s) {
+    char *end; errno=0; long n=strtol(s,&end,10);
+    need(!errno && *s && *end==0 && n>1 && n<2147483647,"ubusd pid");
+    return (pid_t)n;
+}
+static void verify_ubusd(const char *arg) {
+    pid_t n=parse_pid(arg);
+    char p[128]; snprintf(p,sizeof(p),"/proc/%ld/exe",(long)n);
+    need(same(sid(p),sid("/sbin/ubusd")),"queried ubusd executable identity");
+    snprintf(p,sizeof(p),"/proc/%ld/status",(long)n);
+    FILE *f=fopen(p,"r"); need(f!=NULL,"ubusd status");
+    char line[1024]; int parent=0;
+    while(fgets(line,sizeof(line),f)) if(sscanf(line,"PPid: %d",&parent)==1)break;
+    need(!ferror(f),"ubusd status read"); fclose(f);
+    need(parent==1,"ubusd not managed by PID1");
+    printf("N07_UBUS_PID_VERIFIED=%ld\n",(long)n);
+}
+/* Examine all guest tasks for the original ubusd ELF, and also check comm
+ * for a matching daemon whose exe is temporarily unavailable. */
+static int ubusd_count(struct stat expected,pid_t original) {
+    DIR *d=opendir("/proc"); need(d!=NULL,"ubusd scan proc");
+    struct dirent *e; int count=0; char p[128],name[128];
+    while((e=readdir(d))){
+        char *end; long n=strtol(e->d_name,&end,10);
+        if(*end || n<=1)continue;
+        snprintf(p,sizeof(p),"/proc/%ld/exe",n);
+        struct stat st; int found=0;
+        if(stat(p,&st)==0) found=same(st,expected);
+        else if(errno!=ENOENT && errno!=ESRCH) fail("ubusd exe scan");
+        snprintf(p,sizeof(p),"/proc/%ld/comm",n);
+        FILE *f=fopen(p,"r");
+        if(f){
+            if(fgets(name,sizeof(name),f) && !strcmp(name,"ubusd\n"))found=1;
+            need(!ferror(f),"ubusd comm read"); fclose(f);
+        } else if(errno!=ENOENT && errno!=ESRCH) fail("ubusd comm scan");
+        if(found){
+            printf("N07_UBUSD_PRESENT pid=%ld\n",n);
+            need(n==(long)original,"replacement ubusd observed");
+            count++;
+        }
+    }
+    closedir(d); return count;
+}
+static void wait_ubusd_exit(pid_t ub,int rpc_rc) {
+    struct stat expected=sid("/sbin/ubusd");
+    struct timespec start,now,quiet={0,0};
+    int quiet_active=0;
+    need(clock_gettime(CLOCK_MONOTONIC,&start)==0,"ubusd clock");
+    for(;;){
+        errno=0;
+        int rc=kill(ub,0),gone=rc<0 && errno==ESRCH;
+        need(rc==0 || gone,"ubusd original pid probe");
+        int count=ubusd_count(expected,ub);
+        need(clock_gettime(CLOCK_MONOTONIC,&now)==0,"ubusd clock");
+        double elapsed=(now.tv_sec-start.tv_sec)+(now.tv_nsec-start.tv_nsec)/1e9;
+        if(gone && count==0){
+            if(!quiet_active){quiet=now;quiet_active=1;}
+            double stable=(now.tv_sec-quiet.tv_sec)+(now.tv_nsec-quiet.tv_nsec)/1e9;
+            /* The native ubus service has a 1-second respawn delay. */
+            if(stable>=2.0){
+                printf("N07_UBUSD_QUIET_SECONDS=%.3f\n",stable);
+                printf("N07_UBUS_DELETE_POSTCONDITION rpc_rc=%d original_gone=1 matching_processes=0\n",rpc_rc);
+                puts("N07_UBUSD_STOPPED=YES"); return;
+            }
+        } else quiet_active=0;
+        need(elapsed<6.0,"ubusd exit/no-respawn deadline");
+        usleep(100000);
+    }
+}
+static void native(const char *mode,const char *ubus_pid,const char *delete_rc) {
     int ram=!strcmp(mode,"B"); need(ram||!strcmp(mode,"A"),"native mode");
-    char *end; long ub=strtol(ubus_pid,&end,10); need(*end==0&&ub>1&&ub<2147483647,"ubusd pid");
+    pid_t ub=parse_pid(ubus_pid);
+    char *end; errno=0; long rpc_rc=strtol(delete_rc,&end,10);
+    need(!errno && *delete_rc && *end==0 && rpc_rc>=0 && rpc_rc<=255,"ubus delete rc");
     int con=open("/.lab-runtime/dev/console",O_WRONLY|O_NOCTTY); need(con>=0,"RAM console");
     need(dup2(con,1)==1&&dup2(con,2)==2,"redirect console"); if(con>2)close(con);
     close_extra();
-    for(int i=0;i<100 && kill((pid_t)ub,0)==0;i++)usleep(10000);
-    errno=0; need(kill((pid_t)ub,0)<0&&errno==ESRCH,"ubusd remains");
-    puts("N07_UBUSD_STOPPED=YES");
+    wait_ubusd_exit(ub,(int)rpc_rc);
     /* Both the audit idle process and K helper must be RAM executables now. */
     procs(); pid1();
     char *before=maps(); struct stat exe=sid("/proc/1/exe"), management=sid("/.lab-runtime");
@@ -262,6 +332,7 @@ int main(int argc,char **argv) {
         puts("N07_IDLE_RAM=YES");need(kill(1,SIGTERM)==0,"signal procd");
         for(;;)pause();
     }
-    if(argc==4&&!strcmp(argv[1],"native")){native(argv[2],argv[3]);return 0;}
+    if(argc==3&&!strcmp(argv[1],"verify-ubusd")){verify_ubusd(argv[2]);return 0;}
+    if(argc==5&&!strcmp(argv[1],"native")){native(argv[2],argv[3],argv[4]);return 0;}
     fail("arguments");return 1;
 }
