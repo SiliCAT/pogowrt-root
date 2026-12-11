@@ -1,0 +1,68 @@
+name: ARMv5 ExitRD H02.01 Modular Kernel Input
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-exitrd-h02-kernel.yml'
+      - 'research/armv5-lab/exitrd-h02/modular.config'
+      - 'research/armv5-lab/exitrd-h02/build-kernel.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  modular-kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare isolated build tools
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02-kernel"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update 2>&1 | tee "$out/apt-update.log"
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi make bc bison flex libssl-dev libelf-dev kmod curl xz-utils file 2>&1 | tee "$out/apt-install.log"
+      - name: Build and inspect matching kernel and modules
+        id: build
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02-kernel"
+          bash -n research/armv5-lab/exitrd-h02/build-kernel.sh
+          bash research/armv5-lab/exitrd-h02/build-kernel.sh "$out" 2>&1 | tee "$out/build.log"
+      - name: Package modular kernel input
+        if: steps.build.outcome == 'success'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/h02-kernel"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - kernel | gzip -n > h02-kernel.tar.gz
+          sha256sum h02-kernel.tar.gz > h02-kernel.tar.gz.sha256
+      - name: Upload matching kernel and module input
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-h02-modular-kernel
+          path: |
+            ${{ runner.temp }}/h02-kernel/h02-kernel.tar.gz
+            ${{ runner.temp }}/h02-kernel/h02-kernel.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload build evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-h02-kernel-evidence
+          path: |
+            ${{ runner.temp }}/h02-kernel/*.log
+            ${{ runner.temp }}/h02-kernel/source-commit.txt
+            ${{ runner.temp }}/h02-kernel/kernel/config
+            ${{ runner.temp }}/h02-kernel/kernel/module-report.txt
+            ${{ runner.temp }}/h02-kernel/kernel/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
