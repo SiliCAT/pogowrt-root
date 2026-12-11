@@ -1,0 +1,56 @@
+name: ARMv5 Lab Kernel Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Q01 Build tools
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/armv5-lab-kernel-evidence"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          sudo -n apt-get update
+          sudo -n apt-get install -y --no-install-recommends \
+            gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi make bc bison flex \
+            libssl-dev libelf-dev cpio xz-utils
+          dpkg-query -W gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi | tee "$out/toolchain-packages.txt"
+      - name: Q02 Build fixed Linux 6.12.71
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/armv5-lab-kernel-evidence"
+          bash research/armv5-lab/build-kernel.sh "$out" 2>&1 | tee "$out/build.log"
+      - name: Package reusable kernel input
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/armv5-lab-kernel-evidence"
+          tar -czf "$RUNNER_TEMP/armv5-lab-kernel.tar.gz" kernel
+          cd "$RUNNER_TEMP"
+          sha256sum armv5-lab-kernel.tar.gz > armv5-lab-kernel.tar.gz.sha256
+      - name: Upload reusable kernel
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: armv5-lab-kernel
+          path: |
+            ${{ runner.temp }}/armv5-lab-kernel.tar.gz
+            ${{ runner.temp }}/armv5-lab-kernel.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload kernel build evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: armv5-lab-kernel-evidence
+          path: ${{ runner.temp }}/armv5-lab-kernel-evidence
+          if-no-files-found: error
+          retention-days: 30
