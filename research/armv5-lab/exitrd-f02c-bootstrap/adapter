@@ -1,0 +1,16 @@
+#!/bin/busybox sh
+# Only emulates sd-init's BOOT handoff on frozen QEMU SCSI whole-disk FAT.
+set -eu
+bb=/bin/busybox
+trap 'echo EXITRD_ADAPTER_ERROR; while :; do /bin/busybox sleep 5; done' EXIT
+[ "$$" -eq 1 ]
+"$bb" mount -t devtmpfs devtmpfs /dev
+"$bb" mount -t proc proc /proc
+"$bb" mount -t sysfs sysfs /sys
+i=0
+while [ ! -b /dev/sda ] && [ "$i" -lt 30 ]; do "$bb" sleep 1; i=$((i+1)); done
+[ -b /dev/sda ]
+"$bb" mount -t vfat -o ro /dev/sda /boot
+export BOOT_DEV=/dev/sda BOOT_MNT=/boot
+echo EXITRD_ADAPTER_HANDOFF
+exec /bin/sh /boot/boot/init

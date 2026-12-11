@@ -1,0 +1,41 @@
+#!/bin/sh
+# Deliberately test-only stage2. Never start native init/procd in this round.
+set -eu
+bb=/bin/busybox
+trap 'echo EXITRD_STAGE2_ERROR; while :; do /bin/busybox sleep 5; done' EXIT
+[ "$$" -eq 1 ]
+echo "EXITRD_STAGE2_PID=$$"
+observe() {
+    printf '\nEXITRD_OBSERVE %s\n' "$*"
+    rc=0
+    "$@" || rc=$?
+    echo "EXITRD_OBS_RC=$rc"
+}
+observe "$bb" cat /proc/self/mountinfo
+observe "$bb" stat -L -c '%d %i %n' / /proc/1/root /proc/1/cwd /proc/1/exe /bin/busybox /storage/boot
+observe "$bb" readlink /proc/1/exe
+observe "$bb" cat /exitrd/boot-dev /exitrd/boot-mm /exitrd/boot-mount-id
+observe "$bb" df -k /
+observe "$bb" cat /proc/meminfo
+(cd /; "$bb" sha256sum -c /exitrd/files.sha256)
+observe /lib/ld-musl-arm.so.1 --list /sbin/procd
+# Check actual storage identity against recorded mount, not an assumed device name.
+bootdev=$("$bb" cat /exitrd/boot-dev)
+mm=$("$bb" cat /exitrd/boot-mm)
+id=$("$bb" cat /exitrd/boot-mount-id)
+"$bb" awk -v id="$id" -v mm="$mm" -v dev="$bootdev" '
+    $5=="/storage/boot" {n++;for(i=7;i<=NF;i++)if($i=="-")break;
+    ok=($1==id&&$3==mm&&$6~/^ro(,|$)/&&$(i+1)=="vfat"&&$(i+2)==dev)}
+    $5=="/" {r++;for(i=7;i<=NF;i++)if($i=="-")break;ram=($(i+1)=="tmpfs")}
+    END{exit !(n==1&&ok&&r==1&&ram)}
+' /proc/self/mountinfo
+echo EXITRD_STAGE2_MOUNT_CONTRACT
+# Independent test cleanup, not actual ExitRD implementation.
+"$bb" umount /storage/boot
+echo EXITRD_STAGE2_FAT_UNMOUNTED
+observe "$bb" cat /proc/self/mountinfo
+"$bb" sync
+trap - EXIT
+"$bb" reboot -f
+echo EXITRD_STAGE2_REBOOT_RETURNED
+while :; do "$bb" sleep 1; done
