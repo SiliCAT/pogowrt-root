@@ -65,7 +65,12 @@ int main(int argc, char **argv) {
         need(sscanf(line,"%63s %*s %*s %x:%x %llu",range,&maj,&min,&ino)==4,"parse maps");
         if (!ino) continue;
         dev_t dev=makedev(maj,min);
-        snprintf(link,sizeof(link),"/proc/1/map_files/%s",range);
+        /* maps pads addresses to eight hex digits; map_files rejects leading zeroes. */
+        unsigned long start, end;
+        int consumed=0;
+        need(sscanf(range,"%lx-%lx%n",&start,&end,&consumed)==2 &&
+             range[consumed]=='\0' && start<end,"parse map range");
+        snprintf(link,sizeof(link),"/proc/1/map_files/%lx-%lx",start,end);
         struct stat mapped;
         if (stat(link,&mapped)) {
             printf("MAP_STAT_UNAVAILABLE=%s errno=%d\n",range,errno);
