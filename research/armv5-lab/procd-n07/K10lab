@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+trap 'echo N07_FAILED=K-wrapper > /.lab-runtime/dev/console' EXIT
+[ "$1" = shutdown ]
+exec > /.lab-runtime/dev/console 2>&1
+echo N_SHUTDOWN_SCRIPT=YES
+mode=$(cat /lab/mode)
+ubpid=$(ubus -t 2 call service list '{"name":"ubus"}' | jsonfilter -e '@.ubus.instances.instance1.pid')
+case "$ubpid" in ''|*[!0-9]*) exit 1;; esac
+[ "$ubpid" -gt 1 ]
+# Delete the managed ubusd instance, not merely kill a respawning daemon.
+ubus -t 2 call service delete '{"name":"ubus"}'
+trap - EXIT
+exec /.lab-runtime/bin/n07-helper native "$mode" "$ubpid"

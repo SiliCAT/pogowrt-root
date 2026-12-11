@@ -1,0 +1,13 @@
+#!/bin/busybox sh
+set -eu
+bb=/bin/busybox
+export PATH=/bin:/sbin
+trap 'echo N07_FAILED=mechanism-init; while :; do /bin/busybox sleep 1; done' EXIT
+"$bb" mount -t devtmpfs devtmpfs /dev
+"$bb" mount -t proc proc /proc
+"$bb" mount -t sysfs sysfs /sys
+/bin/n07-helper mechanisms
+"$bb" sync
+trap - EXIT
+"$bb" reboot -f
+while :; do "$bb" sleep 1; done
