@@ -1,0 +1,16 @@
+#!/bin/sh
+# Only in the isolated F07-B guest. No broad shell scan inside the K timeout.
+exec > /.f07/dev/console 2>&1
+action=$(cat /.f07/f07/action)
+mode=$(cat /.f07/f07/mode)
+case "$1:$action" in
+    shutdown:baseline)
+        /.f07/bin/f07-exit-lab snapshot T07_K90_ENTRY
+        echo "F07_SNAPSHOT_RC=$?"
+        exec /rom/etc/init.d/umount "$@"
+        ;;
+    shutdown:exit)
+        exec /.f07/bin/f07-exit-lab exit "$mode"
+        ;;
+    *) echo "F07 unexpected K entry: $* action=$action"; exit 2 ;;
+esac

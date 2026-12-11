@@ -1,0 +1,4 @@
+#!/bin/sh
+/.f07/bin/f07-exit-lab probe
+echo "F07_REFERENCE_PROBE_RC=$?"
+exec /bin/sh /.f07/f07/stable-original
