@@ -1,0 +1,51 @@
+#!/bin/sh
+/.f07/bin/f07-exit-lab probe
+echo "F07_REFERENCE_PROBE_RC=$?"
+sleep 8
+/bin/sh /.f07/f07/collect T05_SERVICES
+printf 'F07 native root marker\n' > /f07-marker
+echo "F07_MARKER_WRITE_RC=$?"
+sha256sum /f07-marker /overlay/p1-root/upper/f07-marker
+case_id=$(cat /.f07/f07/scenario)
+echo "F07_D_STABLE_CASE=$case_id"
+register_sleep() {
+    ubus -t 2 call service set "{\"name\":\"$1\",\"instances\":{\"instance1\":{\"command\":[\"/bin/sleep\",\"120\"],\"term_timeout\":2}}}"
+    echo "F07_D_REGISTER name=$1 rc=$?"
+}
+case "$case_id" in
+    D01)
+        for n in f07-extra f07_extra f07.extra; do register_sleep "$n"; done
+        ucode /.f07/f07/service-keys.uc '{"f07-extra":{},"f07_extra":{},"f07.extra":{}}'
+        echo "F07_D_SYNTHETIC_KEYS_RC=$?"
+        ;;
+    D03a|D03b)
+        ubus -t 2 call service set '{"name":"f07-work","instances":{"instance1":{"command":["/.f07/bin/f07-worker","write"],"term_timeout":10}}}'
+        echo "F07_D_WORKER_REGISTER_RC=$?"
+        ;;
+    D05b|D06)
+        /.f07/bin/f07-worker fd </dev/null &
+        echo "F07_D_UNMANAGED_PID=$!"
+        ;;
+esac
+case "$case_id" in
+    D03a|D03b|D05b|D06)
+        i=0
+        while [ ! -f /.f07/f07/worker-ready ] && [ "$i" -lt 5 ]; do sleep 1; i=$((i+1)); done
+        if [ -f /.f07/f07/worker-ready ]; then printf 'F07_D_READY='; cat /.f07/f07/worker-ready; echo; else echo F07_D_READY_UNAVAILABLE; fi
+        ;;
+esac
+/bin/sh /.f07/f07/collect T06_BEFORE_REBOOT
+case "$case_id" in
+    D05a|D05b)
+        for k in /etc/rc.d/K*; do
+            [ -e "$k" ] || continue
+            [ "$k" = /etc/rc.d/K90umount ] && continue
+            echo "F07_D_MANUAL_K=$k"
+            "$k" shutdown
+            echo "F07_D_MANUAL_K_RC=$?"
+        done
+        exec /.f07/bin/f07-exit-lab controlled R02
+        ;;
+    D06) echo F07_D_NATIVE_SIGNAL_BYPASS; kill -TERM 1; exit $? ;;
+    *) echo F07_NORMAL_REBOOT_REQUEST; exec /sbin/reboot ;;
+esac

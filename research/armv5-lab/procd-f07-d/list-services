@@ -1,0 +1,4 @@
+#!/bin/sh
+raw=$(ubus -t 1 call service list '{}') || exit $?
+printf 'F07_D_ENUM_JSON=%s\n' "$raw" >&2
+exec ucode /.f07/f07/service-keys.uc "$raw"

@@ -1,0 +1,109 @@
+name: ARMv5 F07 R02 Authority Matrix
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/research-armv5-f07-authority.yml'
+      - 'research/armv5-lab/procd-f07-d/**'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  reliability:
+    name: F07 ${{ matrix.case }}
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [D01, D02a, D02b, D03a, D03b, D04a, D04b, D05a, D05b, D06]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare isolated tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/f07"
+          git rev-parse HEAD > "$RUNNER_TEMP/f07/source-commit.txt"
+          # Select the runner's Ubuntu distribution sources only.
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update 2>&1 | tee "$RUNNER_TEMP/f07/apt-update.log"
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends \
+            qemu-system-arm gcc-arm-linux-gnueabi libc6-dev-armel-cross \
+            binutils-arm-linux-gnueabi cpio squashfs-tools dosfstools e2fsprogs mtools 2>&1 | tee "$RUNNER_TEMP/f07/apt-install.log"
+          qemu-system-arm --version
+          arm-linux-gnueabi-gcc --version
+      - name: Retrieve frozen lab kernel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/f07"
+          mkdir -p "$out/kernel-download"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48735025004" > "$out/kernel-run.json"
+          jq -e '.conclusion=="success" and .path==".github/workflows/build-armv5-lab-kernel.yml"' "$out/kernel-run.json"
+          gh run download 48735025004 --repo "$GITHUB_REPOSITORY" --name armv5-lab-kernel --dir "$out/kernel-download"
+          cd "$out/kernel-download"
+          sha256sum -c armv5-lab-kernel.tar.gz.sha256
+          tar -xzf armv5-lab-kernel.tar.gz
+          cd kernel
+          sha256sum -c SHA256SUMS
+          grep -Fx '6.12.71-armv5lab' kernelrelease
+          printf '%s  %s\n' \
+            582e6dead1232dda4d56f84d24e2ecc1e19c77dc0b354728c67f92c4003c9d30 zImage \
+            c206bc0262f5573d19b640473b989c6b72a35b3171c70ff33add562e951cd216 versatile-pb.dtb \
+            e267b8435dacbc94ed6c082bf80b6a2a6db85694d118b78679306785f032327d config | sha256sum -c -
+      - name: Retrieve frozen PogoWrt rootfs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/f07"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48826882184" > "$out/rootfs-run.json"
+          jq -e '.conclusion=="success" and .head_sha=="6cb642edc9c16acf5101f0d5a451b0a323481a85"' "$out/rootfs-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16545636077" > "$out/rootfs-artifact.json"
+          jq -e '.digest=="sha256:1e8a419c99cf00280cffdeefb0fe13170f11487daa4a7d74ef57522fe4f24bfd"' "$out/rootfs-artifact.json"
+          gh run download 48826882184 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-rootfs-48826882184-1 --dir "$out/rootfs-download"
+          printf '%s  %s\n' aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629 \
+            "$out/rootfs-download/pogowrt/pogowrt-root-aligned.squashfs" | sha256sum -c -
+      - name: Prepare independent experiment
+        env:
+          CASE_ID: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/f07"
+          bash research/armv5-lab/procd-f07-d/prepare.sh "$out" "$out/rootfs-download/pogowrt/pogowrt-root-aligned.squashfs" "$CASE_ID" 2>&1 | tee "$out/prepare.log"
+      - name: Execute and collect independent experiment
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/f07"
+          bash research/armv5-lab/procd-f07-d/run.sh "$out" "$out/kernel-download/kernel" 2>&1 | tee "$out/platform.log"
+      - name: Package evidence even on execution error
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/f07"
+          mkdir -p "$out"
+          # Only evidence, not extracted guest trees or disk images.
+          cd "$out"
+          find . -maxdepth 1 -type f \( -name '*.log' -o -name '*.txt' -o -name '*.json' -o -name '*.sha256' -o -name '*.offline' -o -name 'f07-d-generated.c' \) -print0 > "$RUNNER_TEMP/f07-files"
+          if [[ -d elf ]]; then printf './elf\0' >> "$RUNNER_TEMP/f07-files"; fi
+          tar -czf "$RUNNER_TEMP/f07-evidence.tar.gz" --null -T "$RUNNER_TEMP/f07-files"
+          cd "$RUNNER_TEMP"
+          sha256sum f07-evidence.tar.gz > f07-evidence.tar.gz.sha256
+      - name: Upload independent evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: f07-authority-${{ matrix.case }}
+          path: |
+            ${{ runner.temp }}/f07-evidence.tar.gz
+            ${{ runner.temp }}/f07-evidence.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30

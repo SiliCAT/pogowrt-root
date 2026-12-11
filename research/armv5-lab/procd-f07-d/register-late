@@ -1,0 +1,5 @@
+#!/bin/sh
+ubus -t 1 call service set '{"name":"f07-late","instances":{"instance1":{"command":["/bin/sleep","120"],"term_timeout":2}}}'
+rc=$?
+printf 'F07_D_LATE_REGISTER_RC=%s\n' "$rc"
+exit "$rc"
