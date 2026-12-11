@@ -1,0 +1,74 @@
+name: ExitRD Research
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  supervisor-lab:
+    name: F05.03 Supervisor lab (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout research source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: R01 Runner observation
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/exitrd-evidence"
+          git rev-parse HEAD > "$RUNNER_TEMP/exitrd-evidence/source-commit.txt"
+          cp -a research/exitrd "$RUNNER_TEMP/exitrd-evidence/source"
+          bash research/exitrd/experiments/observe-runner.sh 2>&1 |
+            tee "$RUNNER_TEMP/exitrd-evidence/runner.log"
+
+      - name: R02 Compile lab supervisor
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-evidence"
+          cc -std=c11 -Os -Wall -Wextra -Werror \
+            research/exitrd/src/supervisor-lab.c -o "$out/supervisor-lab" \
+            2>&1 | tee "$out/compile.log"
+
+      - name: R03 F05.03.01-06 independent experiments
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-evidence"
+          bash research/exitrd/tests/run-supervisor-lab.sh \
+            "$out/supervisor-lab" "$out" 2>&1 | tee "$out/experiments.log"
+
+      - name: R04 Independent artifact observation
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/exitrd-evidence"
+          bash research/exitrd/experiments/observe-artifact.sh \
+            "$RUNNER_TEMP/exitrd-evidence/supervisor-lab" 2>&1 |
+            tee "$RUNNER_TEMP/exitrd-evidence/artifact.log"
+
+      - name: R05 Package evidence (preserve executable mode)
+        if: always()
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/exitrd-research.tar.gz" \
+            -C "$RUNNER_TEMP" exitrd-evidence
+          cd "$RUNNER_TEMP"
+          sha256sum exitrd-research.tar.gz | tee exitrd-research.tar.gz.sha256
+
+      - name: Upload research artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-research-amd64
+          path: |
+            ${{ runner.temp }}/exitrd-research.tar.gz
+            ${{ runner.temp }}/exitrd-research.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
