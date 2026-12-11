@@ -24,3 +24,8 @@
 ## F02b 构建
 
 [Runtime Bundle v1 契约](runtime-contract.md)。独立工作流 `build-exitrd-runtime.yml` 生成与冻结 RootFS 配套的 runtime.tar.gz；构建产物不是启动介质，不得作为可部署 Layout 使用。F02c 才实现目标侧装载与 Live Root 核验。
+
+
+## F05.01–02 源码收敛
+
+正式工程候选入口为 `transaction.c` 与 `transaction-common.h`，直接包含 F04 已验收的 `maintenance.h`，共用 `exit-services.h` 和 `exit-release.h`。原 `exit-transaction.c` 与 `exit-common.h` 保留为 F03/F04 冻结研究输入，不是新候选的编译入口。F05 独立回归直接编译候选源码；历史衍生仅用于独立源码对照，不进入实际 Guest 二进制构建。当前仍保留实验 cmdline 限制及研究启动钩子，不作为物理部署产物。管理员入口、独立打包、实际 sd-init 与模块交接、重复启动及物理 Watchdog 另行收敛。旧 Layout 不变。

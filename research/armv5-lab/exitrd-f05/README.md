@@ -1,0 +1,3 @@
+# F05.01–02 — canonical transaction regression
+
+Build transaction.c directly with existing shared headers and maintenance.h. Keep F03a/F04 sources and historical workflows unchanged. Compare canonical sources against exact F04 M00 derivative, normalizing only two leading comments and the private header include name; report all differences, no diff-driven gating. Reference generation has its own execution status. Independent clean-input normal lifecycle using F04 harness, no physical deliverable, no new behavior or fault injection. Source consolidation alone does not qualify the administrator entry, package build, modules, repeated boot or physical watchdog.
