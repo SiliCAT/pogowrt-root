@@ -27,4 +27,4 @@ printf '%s\n' "$case_id" > "$out/scenario.txt"
 for f in "$here/stable" "$here/list-services" "$here/register-late"; do sh -n "$f"; done
 (cd "$g" && find . -print0 | sort -z | cpio --null -o -H newc --owner=0:0) | gzip -n > "$out/initramfs.cpio.gz"
 sha256sum "$g/bin/f07-exit-lab" "$g/bin/f07-worker" "$out/initramfs.cpio.gz" > "$out/f07-d-input.sha256"
-cat "$out/f07-c-input.sha256"
+cat "$out/f07-d-input.sha256"
