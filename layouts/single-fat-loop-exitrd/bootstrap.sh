@@ -48,6 +48,10 @@ for p in /exitrd-ram/.bootstrap/root/*; do
     "$bb" mv "$p" /exitrd-ram/
 done
 "$bb" mv /exitrd-ram/.bootstrap/stage2 /exitrd-ram/exitrd/stage2
+# Optional package-owned tools and lifecycle scripts; no second payload copy.
+if [ -d /exitrd-ram/.bootstrap/support ]; then
+    "$bb" mv /exitrd-ram/.bootstrap/support /exitrd-ram/exitrd/support
+fi
 for p in manifest.json files.sha256 aliases.tsv residency.list; do
     "$bb" mv "/exitrd-ram/.bootstrap/$p" /exitrd-ram/exitrd/
 done

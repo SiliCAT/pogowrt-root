@@ -1,0 +1,71 @@
+#!/bin/sh
+# Common observation collector. Independent unavailable data must not stop others.
+export LC_ALL=C
+phase=$1
+run() {
+    printf '\n--- %s ---\n' "$*"
+    "$@" 2>&1
+    rc=$?
+    printf 'OBS_RC=%s\n' "$rc"
+}
+echo "===== EXITRD $phase BEGIN ====="
+run cat /proc/uptime
+run cat /proc/cmdline
+run cat /.exitrd/exitrd/storage.state
+run readlink /proc/1/exe
+run readlink /proc/1/root
+run readlink /proc/1/cwd
+run cat /proc/1/status
+run cat /proc/1/maps
+run cat /proc/1/smaps_rollup
+run cat /proc/meminfo
+run cat /proc/1/mountinfo
+run ls -l /proc/1/fd
+for f in /proc/1/fdinfo/[0-9]*; do
+    [ -f "$f" ] || continue
+    run cat "$f"
+done
+run stat -L -c 'dev=%d inode=%i path=%n' /.exitrd / /proc/1/exe
+while IFS= read -r p; do
+    run ls -l "$p"
+    run stat -L -c 'dev=%d inode=%i path=%n' "$p" "/.exitrd$p"
+done < /.exitrd/exitrd/residency.list
+# Only capture relevant environment keys; no arbitrary process environment dump.
+if [ -r /proc/1/environ ]; then
+    echo '--- PID1 selected exec environment ---'
+    tr '\000' '\n' < /proc/1/environ | grep -E '^(LD_LIBRARY_PATH|WDTFD|PREINIT|PATH)='
+fi
+run ls -l /dev/watchdog /dev/watchdog0
+run ls -l /sys/class/watchdog
+for a in identity state timeout timeleft nowayout; do
+    run cat "/sys/class/watchdog/watchdog0/$a"
+done
+for loop in loop0 loop1; do
+    for a in dev ro loop/backing_file; do run cat "/sys/class/block/$loop/$a"; done
+done
+case "$phase" in
+    T05_SERVICES|T06_BEFORE_REBOOT)
+        run ubus -t 2 call system watchdog '{}'
+        run ubus -t 2 call service list '{}'
+        run cat /etc/inittab
+        run ls -l /etc/rc.d/
+        run ls -l /lib/preinit/
+        run ip addr show
+        run logread
+        run du -sk /.exitrd/bin /.exitrd/lib /.exitrd/usr/lib /.exitrd/sbin
+        ;;
+esac
+run ps w
+# Broad task / namespace snapshot at stable and late shutdown checkpoints.
+case "$phase" in
+    T05_SERVICES|T07_K90_ENTRY)
+        for p in /proc/[0-9]*; do
+            [ -d "$p" ] || continue
+            echo "TASK=${p##*/}"
+            for a in exe root cwd ns/mnt ns/pid ns/net; do run readlink "$p/$a"; done
+            run ls -l "$p/fd"
+        done
+        ;;
+esac
+echo "===== EXITRD $phase END ====="
+exit 0

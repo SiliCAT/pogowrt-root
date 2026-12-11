@@ -1,0 +1,4 @@
+exitrd_early_observe() {
+    /bin/sh /.exitrd/exitrd/support/collect T03_EARLY_PREINIT > /.exitrd/dev/console 2>&1
+}
+boot_hook_add preinit_essential exitrd_early_observe
