@@ -1,0 +1,32 @@
+#!/bin/busybox sh
+# Disposable H02 only; do not use as physical sd-init.
+set -eu
+bb=/bin/busybox
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+trap 'echo H02_ADAPTER_ERROR; while :; do /bin/busybox sleep 5; done' EXIT
+[ "$$" -eq 1 ]
+"$bb" mount -t devtmpfs devtmpfs /dev
+"$bb" mount -t proc proc /proc
+"$bb" mount -t sysfs sysfs /sys
+case_id=$("$bb" cat /h02-case)
+i=0
+while [ ! -b /dev/sda ] && [ "$i" -lt 30 ]; do "$bb" sleep 1; i=$((i+1)); done
+[ -b /dev/sda ]
+"$bb" mount -t vfat -o ro /dev/sda /boot
+echo "H02_CASE=$case_id kernel=$(uname -r)"
+"$bb" cat /proc/modules 2>/dev/null || :
+"$bb" cat /proc/filesystems
+if [ "$case_id" != A ]; then
+    [ ! -d /sys/module/loop ] && [ ! -e /sys/class/block/loop0 ] || exit 1
+    if "$bb" awk '$NF=="ext4"{ok=1}END{exit !ok}' /proc/filesystems; then exit 1; fi
+    command -v insmod
+    command -v modprobe
+    if [ "$case_id" = E ]; then
+        insmod "/lib/modules/$(uname -r)/loop.ko" max_loop=1
+        [ -r /sys/class/block/loop0/dev ] && [ ! -e /sys/class/block/loop1 ] || exit 1
+        echo H02_PRELOADED_LOOP_ONE_ROLE
+    fi
+fi
+export BOOT_DEV=/dev/sda BOOT_MNT=/boot
+echo H02_ADAPTER_HANDOFF
+exec /bin/sh /boot/boot/init
