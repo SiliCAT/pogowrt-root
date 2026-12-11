@@ -1,0 +1,59 @@
+name: Build ARMv5 Watchdog Observer P03.08
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-watchdog-observer.yml'
+      - 'research/armv5-lab/watchdog-observe.c'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install ARM EABI cross compiler
+        run: |
+          set -euo pipefail
+          sudo -n apt-get update
+          sudo -n apt-get install -y --no-install-recommends \
+            gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi file
+      - name: Compile standalone observer
+        run: |
+          set -euo pipefail
+          mkdir -p delivery
+          arm-linux-gnueabi-gcc \
+            -std=c11 -march=armv5te -mfloat-abi=soft \
+            -Os -Wall -Wextra -Werror -static -s \
+            -o delivery/watchdog-observe research/armv5-lab/watchdog-observe.c
+      - name: Record build observations
+        run: |
+          set -euo pipefail
+          cp research/armv5-lab/watchdog-observe.c delivery/
+          cd delivery
+          {
+            printf 'Required: ARM32 EABI, ARMv5TE-compatible, soft-float, static ELF\n'
+            printf 'Observed:\n'
+            git rev-parse HEAD
+            arm-linux-gnueabi-gcc --version
+            dpkg-query -W gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi
+            file watchdog-observe
+            stat -c 'size=%s mode=%a' watchdog-observe
+            arm-linux-gnueabi-readelf -h -A -l -d watchdog-observe
+            printf '\nNo target execution performed; hardware behavior remains unverified.\n'
+          } | tee build-report.txt
+          sha256sum watchdog-observe watchdog-observe.c build-report.txt | tee SHA256SUMS
+      - name: Upload observer and build evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: armv5-watchdog-observer-p03-08
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 30
