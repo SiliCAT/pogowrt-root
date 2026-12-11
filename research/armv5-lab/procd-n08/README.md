@@ -1,0 +1,9 @@
+# N08 — Persistent dual-loop ExitRD joint experiment
+
+两个独立并行 Job native/storage-control，fail-fast=false。同一固定 XATTR kernel run 48735025004 与三文件 SHA256，原版 OpenWrt 25.12.0 arm_xscale procd/musl/BusyBox。复用 N07 prepare、init、K10、服务启动；N08 helper 是 N07 已验收源的独立派生快照，保留原版文件不改，编译到同名 n07-helper 路径以复用 K10/idle/verify。仅新 stage2 恢复 FAT RW + RO squash loop0 + RW ext4 loop1 + ext4 upper/work；volatile /tmp 保持 RAM。受控服务运行时写 live root /n08-marker 并核对 backing upper 内容，非全量生产服务。
+
+Native: N07 停止受控服务/ubusd（query/delete RC独立、2秒静默窗口、6秒上限），K10 内 MS_MOVE /dev, reverse pivot_root, root/cwd/console 身份验证，普通卸载旧 proc/sys/tmp bind。随后 sync，旧 overlay 与 ext4 upper 转 RO（VFS/SB 同时验证），普通 umount oldroot，检查 backing marker，卸载 squash/loop0，卸载 ext4/loop1，两次独立 LOOP_GET_STATUS64=ENXIO；FAT 转 RO、正常卸载、确认无 /storage 子挂载且两个 loop 仍未绑定；核对 PID1 全部 file-backed maps/ exe 身份连续；K 返回原版 procd 原生 HALT/reboot。没有 lazy/force、没有辅助 reboot。N08.04 RO 在 reverse pivot 后、旧根卸载前实施，避免关机前干扰旧根服务；仍严格先收敛再拆解。K 原版 15s 正常时限/10s cancel，记录 helper 耗时（不含前置 K shell/RPC），如果超时或 marker 缺失则实验失败，不能把 reboot RC0 当成功。只在 RAM helper 负责 teardown。
+
+Storage-control: 复用 Q05 guest init，FAT RW、双 Loop、写同一 marker、overlay/ext4 RO、正常卸载 overlay、squash、detach loop0、卸载 ext4。此时核对 overlay/squash/ext4 均无挂载、loop0 未绑定、loop1 backing dev/inode 一致且未置 RO；唯一实验变量 RW loop1 仍绑定，C mount remount RO 必须返回 EBUSY 且 FAT VFS/SB 仍 RW；解除 loop1 后普通 FAT RO/umount 成功。控制组无原版 procd/反向 pivot，单独观察因果。其实验 PID1 结束用原有 reboot，不把它计入 native 验收。
+
+Host: 各自全新 64MiB FAT image 和 16MiB EXT4 backing，QEMU 128MiB/no network/no host disks，写入后不能要求 whole disk SHA 不变；记录前后 SHA，独立 fsck.fat -n、e2fsck -f -n 必须 RC0，dumpe2fs 另核对 clean 状态且无 needs_recovery，mcopy 提取，原 squash cmp、debugfs marker 逐字节一致，未使用的原 overlay.img 和 initramfs SHA 不变。失败仍保留 artifact；若离线提取失败如实暴露。N08.01–10 覆盖 layout、写入、服务收敛、RO、reverse pivot、oldroot umount、loop detach、FAT RO/umount、PID1 continuity/native reboot、offline integrity。无真实 WDT/USB 断电、非物理硬件验收；失败不宣称必须修改 procd。

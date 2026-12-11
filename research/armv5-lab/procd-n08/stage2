@@ -1,0 +1,59 @@
+#!/bin/busybox sh
+set -eu
+bb=/bin/busybox
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+trap 'echo N_BOOT_FAILED=YES; while :; do /bin/busybox sleep 1; done' EXIT
+[ "$$" = 1 ]
+mode=$("$bb" cat /lab/mode)
+[ "$mode" = B ]
+echo "N_MODE=$mode"
+echo '===== Retained RAM root before storage ====='
+"$bb" cat /proc/self/mountinfo
+"$bb" awk '$5=="/" && $0 ~ / - tmpfs / {ok=1} END {exit !ok}' /proc/self/mountinfo
+i=0
+while [ ! -b /dev/sda ] && [ "$i" -lt 30 ]; do "$bb" sleep 1; i=$((i+1)); done
+[ -b /dev/sda ]
+"$bb" mkdir -p /storage/upper
+"$bb" mount -t vfat -o rw /dev/sda /storage/boot
+/bin/loop-lab attach /dev/loop0 /storage/boot/pogowrt.squashfs ro
+/bin/loop-lab attach /dev/loop1 /storage/boot/overlay.img rw
+"$bb" mount -t squashfs -o ro /dev/loop0 /storage/rom
+"$bb" mount -t ext4 -o rw /dev/loop1 /storage/upper
+"$bb" mkdir -p /storage/upper/upper /storage/upper/work
+"$bb" mount -t overlay -o lowerdir=/storage/rom,upperdir=/storage/upper/upper,workdir=/storage/upper/work overlay /sysroot
+echo N08_PERSISTENT_LAYOUT=YES
+# Controlled configuration, common to both cases; no production S/K services.
+"$bb" mkdir -p /sysroot/.lab-runtime /sysroot/lab /sysroot/dev /sysroot/proc /sysroot/sys /sysroot/tmp
+"$bb" cp -a /lab/. /sysroot/lab/
+"$bb" cp /lab/inittab /sysroot/etc/inittab
+"$bb" rm -rf /sysroot/etc/hotplug.d
+"$bb" mkdir /sysroot/etc/hotplug.d
+# Keep original hotplug.json and udevtrigger; disable distribution hotplug scripts.
+"$bb" mount -o bind /dev /sysroot/dev
+"$bb" mount -o bind /proc /sysroot/proc
+"$bb" mount -o bind /sys /sysroot/sys
+"$bb" mount -o bind /volatile/tmp /sysroot/tmp
+"$bb" mkdir -p /sysroot/tmp/run/ubus /sysroot/tmp/shm
+# Official ubusd uses its original account and socket configuration.
+if "$bb" grep -q '^ubus:' /sysroot/etc/passwd; then
+    uid=$("$bb" awk -F: '$1=="ubus"{print $3}' /sysroot/etc/passwd)
+    gid=$("$bb" awk -F: '$1=="ubus"{print $4}' /sysroot/etc/passwd)
+    "$bb" chown "$uid:$gid" /sysroot/tmp/run/ubus
+fi
+"$bb" sha256sum /sysroot/sbin/procd /sbin/procd
+"$bb" cmp /sysroot/sbin/procd /sbin/procd
+"$bb" cat /proc/self/mountinfo
+cd /
+"$bb" pivot_root /sysroot /sysroot/.lab-runtime
+cd /
+/bin/busybox cat /proc/self/mountinfo
+echo N_FORWARD_PIVOT=YES
+echo N_PROCD_EXEC_REQUESTED=YES
+trap - EXIT
+if [ "$mode" = A ]; then
+    exec /sbin/procd -d 4 -S -R /lab/rc.d -I /lab/init.d
+else
+    exec /.lab-runtime/lib/ld-musl-arm.so.1 \
+        --library-path /.lab-runtime/lib --argv0 /sbin/procd \
+        /.lab-runtime/sbin/procd -d 4 -S -R /lab/rc.d -I /lab/init.d
+fi

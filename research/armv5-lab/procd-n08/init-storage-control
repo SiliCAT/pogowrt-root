@@ -1,0 +1,78 @@
+#!/bin/busybox sh
+# Kernel platform admission ONLY; not production init or procd.
+set -eu
+export PATH=/bin:/sbin LC_ALL=C
+bb=/bin/busybox
+fail() {
+    trap - EXIT
+    set +e
+    echo "QLAB_FAILED=$1"
+    "$bb" sync
+    # No forced storage cleanup; host records failure and checks disk offline.
+    "$bb" reboot -f
+    while :; do "$bb" sleep 1; done
+}
+trap 'fail unexpected-error' EXIT
+[ "$$" -eq 1 ]
+"$bb" mount -t devtmpfs devtmpfs /dev
+"$bb" mount -t proc proc /proc
+"$bb" mount -t sysfs sysfs /sys
+echo '===== Q03 Guest identity ====='
+"$bb" uname -a
+"$bb" cat /proc/cpuinfo
+"$bb" cat /proc/cmdline
+"$bb" cat /proc/filesystems
+"$bb" cat /proc/self/mountinfo
+echo Q03_PID1_BOOTED=YES
+echo '===== Q04 Original OpenWrt BusyBox ====='
+"$bb" echo "BusyBox applet execution"
+"$bb" sha256sum /bin/busybox /lib/ld-musl-arm.so.1
+/lib/ld-musl-arm.so.1 --library-path /lib --list /bin/busybox
+"$bb" echo Q04_ORIGINAL_BUSYBOX_EXECUTED=YES
+echo '===== Q05 Storage capabilities ====='
+i=0
+while [ ! -b /dev/sda ] && [ "$i" -lt 30 ]; do
+    "$bb" sleep 1
+    i=$((i+1))
+done
+[ -b /dev/sda ] && [ -b /dev/loop0 ] && [ -b /dev/loop1 ]
+"$bb" cat /proc/partitions
+"$bb" mount -t vfat -o rw /dev/sda /storage/boot
+/bin/loop-lab attach /dev/loop0 /storage/boot/pogowrt.squashfs ro
+/bin/loop-lab attach /dev/loop1 /storage/boot/overlay.img rw
+"$bb" mount -t squashfs -o ro /dev/loop0 /storage/rom
+"$bb" mount -t ext4 -o rw /dev/loop1 /storage/upper
+"$bb" mkdir -p /storage/upper/upper /storage/upper/work
+"$bb" mount -t overlay -o lowerdir=/storage/rom,upperdir=/storage/upper/upper,workdir=/storage/upper/work overlay /sysroot
+"$bb" cat /sysroot/etc/openwrt_release
+printf 'N08 persistent ARMv5 marker\n' > /sysroot/n08-marker
+[ "$("$bb" cat /storage/upper/upper/n08-marker)" = 'N08 persistent ARMv5 marker' ]
+"$bb" cat /proc/self/mountinfo
+echo Q05_STORAGE_RW=YES
+"$bb" sync
+"$bb" mount -t overlay -o remount,ro overlay /sysroot
+"$bb" mount -t ext4 -o remount,ro /dev/loop1 /storage/upper
+"$bb" cat /proc/self/mountinfo
+"$bb" awk '$5=="/sysroot" || $5=="/storage/upper" {n++; if ($6 ~ /^ro(,|$)/ && $NF ~ /^ro(,|$)/) ok++} END {exit !(n==2&&ok==2)}' /proc/self/mountinfo
+echo Q05_OVERLAY_UPPER_RO=YES
+# Ordinary BusyBox umount without -d leaves explicit loop bindings alone.
+"$bb" umount /sysroot
+"$bb" umount /storage/rom
+/bin/loop-lab detach /dev/loop0 /storage/boot/pogowrt.squashfs ro
+"$bb" umount /storage/upper
+# Only the explicitly RW backing-file binding remains. No ext4 mount.
+/bin/n07-helper fat-negative
+/bin/loop-lab detach /dev/loop1 /storage/boot/overlay.img rw
+"$bb" mount -t vfat -o remount,ro /dev/sda /storage/boot
+"$bb" awk '$5=="/storage/boot" {n++; if ($6 ~ /^ro(,|$)/ && $NF ~ /^ro(,|$)/) ok++} END {exit !(n==1&&ok==1)}' /proc/self/mountinfo
+echo Q05_FAT_RO=YES
+"$bb" umount /storage/boot
+"$bb" cat /proc/self/mountinfo
+"$bb" awk '$5=="/sysroot" || $5 ~ /^\/storage\// {bad=1} END {exit bad}' /proc/self/mountinfo
+echo Q05_STORAGE_RELEASED=YES
+echo Q06_GUEST_READY_FOR_REBOOT=YES
+"$bb" sync
+trap - EXIT
+"$bb" reboot -f
+# A returned reboot syscall is not success.
+fail reboot-returned
