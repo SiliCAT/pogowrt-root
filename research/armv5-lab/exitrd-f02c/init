@@ -1,0 +1,82 @@
+#!/bin/busybox sh
+# Isolated lab PID1, no production init or procd.
+set -eu
+bb=/bin/busybox
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+unset LD_LIBRARY_PATH LD_PRELOAD
+trap 'echo F02C_EXECUTION_ERROR; while :; do /bin/busybox sleep 1; done' EXIT
+[ "$$" -eq 1 ]
+observe() {
+    printf '\nF02C_OBSERVE %s\n' "$*"
+    rc=0
+    "$@" || rc=$?
+    printf 'F02C_OBS_RC=%s\n' "$rc"
+}
+"$bb" mount -t devtmpfs devtmpfs /dev
+"$bb" mount -t proc proc /proc
+"$bb" mount -t sysfs sysfs /sys
+"$bb" mount -t tmpfs -o mode=0755,size=16m tmpfs /ram
+case_id=$("$bb" cat /case)
+echo "F02C_CASE=$case_id"
+i=0
+while [ ! -b /dev/sda ] && [ "$i" -lt 30 ]; do "$bb" sleep 1; i=$((i+1)); done
+[ -b /dev/sda ]
+"$bb" mount -t vfat -o ro /dev/sda /boot
+(cd /boot; printf '%s  %s\n' e8191fb45cefd0caa2309e6b748d91c48908dd4fa012383c412a026582f48c0a runtime.tar.gz | "$bb" sha256sum -c -)
+"$bb" tar -xzf /boot/runtime.tar.gz -C /ram
+(cd /ram/root; "$bb" sha256sum -c /ram/files.sha256)
+echo F02C_RUNTIME_EXTRACTED
+observe "$bb" chroot /ram/root /bin/sh -c '/bin/busybox echo F02C_RAM_SHELL_EXECUTED; /bin/busybox uname -m'
+observe "$bb" chroot /ram/root /lib/ld-musl-arm.so.1 --list /bin/busybox
+observe "$bb" chroot /ram/root /lib/ld-musl-arm.so.1 --list /sbin/init
+observe "$bb" chroot /ram/root /lib/ld-musl-arm.so.1 --list /sbin/procd
+observe "$bb" chroot /ram/root /bin/busybox --list
+observe "$bb" cat /proc/meminfo
+echo F02C_REFERENCE_OBSERVATION
+observe /bin/verify-live /ram/root / /verify-plan.tsv
+"$bb" mount -t vfat -o remount,rw /dev/sda /boot
+/bin/loop-lab attach /dev/loop0 /boot/pogowrt.squashfs ro
+/bin/loop-lab attach /dev/loop1 /boot/overlay.img rw
+"$bb" mount -t squashfs -o ro /dev/loop0 /rom
+"$bb" mount -t ext4 -o rw /dev/loop1 /upper
+"$bb" mkdir -p /upper/p1-root/upper /upper/p1-root/work
+"$bb" mount -t overlay -o lowerdir=/rom,upperdir=/upper/p1-root/upper,workdir=/upper/p1-root/work overlay /live
+echo F02C_LIVE_BASELINE
+observe /bin/verify-live /live /ram/root /verify-plan.tsv
+case "$case_id" in
+    C00) ;;
+    C01) printf '\001' | "$bb" dd of=/live/sbin/procd bs=1 count=1 conv=notrunc ;;
+    C02) "$bb" rm /live/usr/lib/libjson-c.so.5; "$bb" ln -s /lib/libc.so /live/usr/lib/libjson-c.so.5 ;;
+    C03) "$bb" cp /live/usr/lib/libjson-c.so.5.4.0 /live/lib/libjson-c.so.5 ;;
+    C04) printf '/usr/lib:/lib\n' > /live/etc/ld-musl-arm.path ;;
+    C05)
+        "$bb" mkdir -p /live/usr/local
+        if [ -d /live/usr/local/lib ] && [ ! -L /live/usr/local/lib ]; then "$bb" rmdir /live/usr/local/lib; fi
+        [ ! -e /live/usr/local/lib ] && [ ! -L /live/usr/local/lib ]
+        "$bb" ln -s /usr/lib /live/usr/local/lib
+        ;;
+    C06) "$bb" chmod 0755 /live/usr/lib/libudebug.so ;;
+    *) exit 2 ;;
+esac
+echo "F02C_MUTATION_EXECUTED=$case_id"
+observe /bin/verify-live /live /ram/root /verify-plan.tsv
+observe "$bb" cat /proc/self/mountinfo
+observe "$bb" cat /proc/meminfo
+# Normal teardown of the test harness only; no action depends on verifier RC.
+"$bb" sync
+"$bb" mount -t overlay -o remount,ro overlay /live
+"$bb" mount -t ext4 -o remount,ro /dev/loop1 /upper
+"$bb" umount /live
+"$bb" umount /rom
+/bin/loop-lab detach /dev/loop0 /boot/pogowrt.squashfs ro
+"$bb" umount /upper
+/bin/loop-lab detach /dev/loop1 /boot/overlay.img rw
+"$bb" mount -t vfat -o remount,ro /dev/sda /boot
+"$bb" umount /boot
+echo F02C_TEST_STORAGE_RELEASED
+observe "$bb" cat /proc/self/mountinfo
+"$bb" sync
+trap - EXIT
+"$bb" reboot -f
+echo F02C_REBOOT_RETURNED
+while :; do "$bb" sleep 1; done
