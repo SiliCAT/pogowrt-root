@@ -368,3 +368,65 @@ jobs:
             ${{ runner.temp }}/exitrd-joint.tar.gz.sha256
           if-no-files-found: error
           retention-days: 30
+
+  patchless-dynamic:
+    name: P03.06-D Dynamic RAM residency / DSO control
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout research source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Runner observation and source identity
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-dynamic-evidence"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          cp -a research/exitrd "$out/source"
+          bash research/exitrd/experiments/observe-runner.sh 2>&1 | tee "$out/runner.log"
+      - name: Compile dynamic PID1 and unloadable DSO
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-dynamic-evidence"
+          {
+            cc -std=c11 -Os -Wall -Wextra -Werror \
+              research/exitrd/src/pid1-dynamic.c -o "$out/pid1-dynamic" -ldl
+            cc -Os -Wall -Wextra -Werror -shared -fPIC \
+              research/exitrd/src/probe-dso.c -o "$out/libprobe.so"
+          } 2>&1 | tee "$out/compile.log"
+      - name: Independent dynamic artifact observation
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-dynamic-evidence"
+          bash research/exitrd/experiments/observe-artifact.sh "$out/pid1-dynamic" 2>&1 | tee "$out/artifact.log"
+          bash research/exitrd/experiments/observe-artifact.sh "$out/libprobe.so" 2>&1 | tee "$out/dso-artifact.log"
+
+      - name: Independent active experiments
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-dynamic-evidence"
+          sudo -n bash research/exitrd/tests/run-dynamic.sh "$out/pid1-dynamic" "$out/libprobe.so" "$out" 2>&1 | tee "$out/experiments.log"
+      - name: Package evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p exitrd-dynamic-evidence
+          tar -czf exitrd-dynamic.tar.gz exitrd-dynamic-evidence
+          sha256sum exitrd-dynamic.tar.gz | tee exitrd-dynamic.tar.gz.sha256
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-dynamic-amd64
+          path: |
+            ${{ runner.temp }}/exitrd-dynamic.tar.gz
+            ${{ runner.temp }}/exitrd-dynamic.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
