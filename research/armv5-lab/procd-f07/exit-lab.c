@@ -248,7 +248,11 @@ static int native_exit(const char *mode) {
     if(tasks(0,0)!=0||now()-start>11.0){free(before);return blocked("late residual or budget");}
     if(move_one("/proc","/.f07/live-proc",0)){free(before);return blocked("proc move");}
     if(chdir("/.f07")||syscall(SYS_pivot_root,".","sysroot")){
-        int e=errno;chdir("/");printf("F07_PIVOT errno=%d\n",e);free(before);return blocked("reverse pivot");
+        int e=errno;
+        op("rollback-chdir","/",chdir("/"));
+        printf("F07_PIVOT errno=%d\n",e);
+        free(before);
+        return blocked("reverse pivot");
     }
     /* From this point no rollback or force fallback. Original procd owns reboot. */
     need(chdir("/")==0,"post pivot cwd");

@@ -6,7 +6,17 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/research-armv5-f07-residency.yml'
-      - 'research/armv5-lab/procd-f07/**'
+      - 'research/armv5-lab/procd-f07/prepare.sh'
+      - 'research/armv5-lab/procd-f07/run.sh'
+      - 'research/armv5-lab/procd-f07/init'
+      - 'research/armv5-lab/procd-f07/stage2'
+      - 'research/armv5-lab/procd-f07/procd-wrapper'
+      - 'research/armv5-lab/procd-f07/mount_root'
+      - 'research/armv5-lab/procd-f07/01_f07-observe'
+      - 'research/armv5-lab/procd-f07/S99zz-f07'
+      - 'research/armv5-lab/procd-f07/stable'
+      - 'research/armv5-lab/procd-f07/K90umount'
+      - 'research/armv5-lab/procd-f07/collect'
 
 permissions:
   contents: read
