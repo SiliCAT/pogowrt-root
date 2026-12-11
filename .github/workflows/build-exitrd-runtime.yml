@@ -33,7 +33,17 @@ jobs:
           sudo -n apt-get "${apt_sources[@]}" update 2>&1 | tee "$out/evidence/apt-update.log"
           sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends \
             binutils squashfs-tools python3 2>&1 | tee "$out/evidence/apt-install.log"
-          { python3 --version; readelf --version; unsquashfs -version; } > "$out/evidence/tools.txt" 2>&1
+          {
+            for tool in python3 readelf unsquashfs; do
+              printf '\n===== %s =====\n' "$tool"
+              rc=0
+              case "$tool" in
+                unsquashfs) "$tool" -version || rc=$? ;;
+                *)          "$tool" --version || rc=$? ;;
+              esac
+              printf 'OBS_RC=%s\n' "$rc"
+            done
+          } > "$out/evidence/tools.txt" 2>&1
       - name: Test construction program
         run: |
           set -euo pipefail
