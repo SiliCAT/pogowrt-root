@@ -72,3 +72,68 @@ jobs:
             ${{ runner.temp }}/exitrd-research.tar.gz.sha256
           if-no-files-found: error
           retention-days: 30
+
+  supervisor-integration-a:
+    name: F05.03.07-A Supervisor + tmpfs lower (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout research source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: A00 Runner observation and source identity
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-integration-evidence"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          cp -a research/exitrd "$out/source"
+          bash research/exitrd/experiments/observe-runner.sh 2>&1 | tee "$out/runner.log"
+
+      - name: A00 Compile independent integrated supervisor
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-integration-evidence"
+          cc -std=c11 -Os -Wall -Wextra -Werror \
+            research/exitrd/src/supervisor-integrated.c \
+            -o "$out/supervisor-integrated" 2>&1 | tee "$out/compile.log"
+
+      - name: A01-A12 Integrated namespace experiment
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-integration-evidence"
+          sudo -n bash research/exitrd/tests/run-integrated-A.sh \
+            "$out/supervisor-integrated" "$out" 2>&1 | tee "$out/integration.log"
+
+      - name: Independent integrated artifact observation
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-integration-evidence"
+          mkdir -p "$out"
+          bash research/exitrd/experiments/observe-artifact.sh \
+            "$out/supervisor-integrated" 2>&1 | tee "$out/artifact.log"
+
+      - name: Package integration evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tar -czf exitrd-integration-A.tar.gz exitrd-integration-evidence
+          sha256sum exitrd-integration-A.tar.gz | tee exitrd-integration-A.tar.gz.sha256
+
+      - name: Upload integration evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-integration-A-amd64
+          path: |
+            ${{ runner.temp }}/exitrd-integration-A.tar.gz
+            ${{ runner.temp }}/exitrd-integration-A.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
