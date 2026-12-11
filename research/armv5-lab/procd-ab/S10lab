@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+[ "$1" = boot ]
+printf 'ready\n' > /tmp/lab-sysinit
+echo N_SYSINIT=YES > /dev/console

@@ -1,0 +1,92 @@
+name: ARMv5 Lab Native procd A-B
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_run_id:
+        description: Successful ARMv5 Lab Kernel Build run ID
+        required: true
+        default: '48729595219'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native-procd:
+    name: N05-N06 procd ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [A, B]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Q01 Retrieve frozen kernel input
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KERNEL_RUN_ID: ${{ inputs.kernel_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$KERNEL_RUN_ID" =~ ^[0-9]+$ ]]
+          out="$RUNNER_TEMP/armv5-lab-procd-evidence"
+          mkdir -p "$out/kernel-download"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$KERNEL_RUN_ID" > "$out/kernel-run.json"
+          jq -e '.conclusion=="success" and .path==".github/workflows/build-armv5-lab-kernel.yml"' "$out/kernel-run.json"
+          gh run download "$KERNEL_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name armv5-lab-kernel --dir "$out/kernel-download"
+          cd "$out/kernel-download"
+          sha256sum -c armv5-lab-kernel.tar.gz.sha256
+          tar -xzf armv5-lab-kernel.tar.gz
+          cd kernel
+          sha256sum -c SHA256SUMS
+          grep -Fx '6.12.71-armv5lab' kernelrelease
+          printf '%s  %s\n' \
+            7d815690bd2ac8bb1e6294a522de938b1c76982d00ff8634a1c6fd830a020405 zImage \
+            c206bc0262f5573d19b640473b989c6b72a35b3171c70ff33add562e951cd216 versatile-pb.dtb \
+            96afc2f7ce47e095fe26d054569ef9274da8247e15f0fa6971aef369515291be config | sha256sum -c -
+      - name: Prepare isolated Runner tools
+        run: |
+          set -euo pipefail
+          sudo -n apt-get update
+          sudo -n apt-get install -y --no-install-recommends \
+            qemu-system-arm gcc-arm-linux-gnueabi libc6-dev-armel-cross \
+            binutils-arm-linux-gnueabi cpio squashfs-tools dosfstools e2fsprogs mtools
+          qemu-system-arm --version
+          arm-linux-gnueabi-gcc --version
+      - name: N05 Prepare common original userspace and RAM layout
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/armv5-lab-procd-evidence"
+          bash research/armv5-lab/prepare-procd-ab.sh "$out" "${{ matrix.mode }}" 2>&1 | tee "$out/prepare.log"
+      - name: N05-N06 Native PID1 boot, service and reference experiment
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/armv5-lab-procd-evidence"
+          bash research/armv5-lab/run-procd-ab.sh "$out" "$out/kernel-download/kernel" "${{ matrix.mode }}" 2>&1 | tee "$out/platform.log"
+      - name: Package platform evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p armv5-lab-procd-evidence
+          tar --exclude=armv5-lab-procd-evidence/openwrt/source-root \
+              --exclude=armv5-lab-procd-evidence/guest \
+              --exclude=armv5-lab-procd-evidence/guest-extract \
+              -czf armv5-lab-procd.tar.gz armv5-lab-procd-evidence
+          sha256sum armv5-lab-procd.tar.gz > armv5-lab-procd.tar.gz.sha256
+      - name: Upload platform evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: armv5-lab-procd-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/armv5-lab-procd.tar.gz
+            ${{ runner.temp }}/armv5-lab-procd.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30

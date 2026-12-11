@@ -1,0 +1,20 @@
+#!/bin/busybox sh
+set -eu
+bb=/bin/busybox
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+trap 'echo N_BOOT_FAILED=YES; while :; do /bin/busybox sleep 1; done' EXIT
+[ "$$" = 1 ]
+"$bb" mount -t devtmpfs devtmpfs /dev
+"$bb" mount -t proc proc /proc
+"$bb" mount -t sysfs sysfs /sys
+"$bb" mkdir /ram
+"$bb" mount -t tmpfs -o mode=0755,size=32m tmpfs /ram
+"$bb" cp -a /bin /lib /sbin /etc /lab /stage2 /ram/
+"$bb" mkdir /ram/dev /ram/proc /ram/sys /ram/storage /ram/sysroot /ram/volatile
+"$bb" mkdir /ram/storage/boot /ram/storage/rom /ram/volatile/upper /ram/volatile/work /ram/volatile/tmp
+"$bb" chmod 1777 /ram/volatile/tmp
+"$bb" mount -o move /dev /ram/dev
+"$bb" mount -o move /proc /ram/proc
+"$bb" mount -o move /sys /ram/sys
+trap - EXIT
+exec "$bb" switch_root /ram /bin/busybox sh /stage2

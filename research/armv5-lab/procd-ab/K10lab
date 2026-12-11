@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+[ "$1" = shutdown ]
+echo N_SHUTDOWN_SCRIPT=YES > /dev/console
