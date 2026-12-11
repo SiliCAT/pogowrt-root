@@ -141,7 +141,7 @@ def report_modules(report, rootfs, kernel_config):
         "USB": "usbcore", "USB_EHCI_HCD": "ehci-hcd",
         "USB_EHCI_HCD_ORION": "ehci-orion", "USB_XHCI_HCD": "xhci-hcd",
         "USB_XHCI_PCI": "xhci-pci", "USB_XHCI_PLATFORM": "xhci-plat-hcd",
-        "USB_XHCI_PCI_RENESAS": "xhci-pci-renesas", "USB_UAS": "uas",
+        "USB_UAS": "uas",
         "USB_STORAGE": "usb-storage", "SCSI": "scsi_mod", "SCSI_COMMON": "scsi_common", "BLK_DEV_SD": "sd_mod",
         "NFS_FS": "nfs", "NFS_V4": "nfsv4", "SUNRPC": "sunrpc",
         "LOCKD": "lockd", "GRACE_PERIOD": "grace", "DNS_RESOLVER": "dns_resolver",
@@ -172,7 +172,6 @@ def report_modules(report, rootfs, kernel_config):
             report.add(f"Module dependencies: {virtual}", "Record declared dependencies and their target files", names, None if dependencies else "No depends field found in module metadata")
             for dependency in names or []:
                 report.add(f"Dependency candidates for {virtual}: {dependency}", "Installed module file", modules.get(dependency.replace("-", "_"), []))
-    report.observe("Renesas xHCI external firmware", "Optional controller-specific renesas_usb_fw.mem; needed only by controllers requiring external firmware", lambda: file_metadata(rootfs.resolve("/lib/firmware/renesas_usb_fw.mem")))
     autoload = report.observe("Autoload directory entries", "USB storage autoload configuration in /etc/modules.d", lambda: sorted(rootfs.resolve("/etc/modules.d").iterdir()))
     for entry in autoload or []:
         report.observe(f"Autoload contents: {entry.name}", "Record module names and parameters; usb-storage required among entries", lambda entry=entry: rootfs.resolve("/" + str(entry.relative_to(rootfs.root))).read_text())

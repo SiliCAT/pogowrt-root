@@ -153,7 +153,7 @@ printf '[sd-init] 启动介质=%s；指定 UUID=%s\n' "$sd_init_media" "${sd_ini
 sd_init_modules="/lib/modules/$(uname -r)"
 case "$sd_init_media" in
     mmc) sd_init_driver_list='mmc_core mmc_block mvsdio' ;;
-    usb) sd_init_driver_list='usb-common usbcore ehci-hcd ehci-platform ehci-orion xhci-hcd xhci-pci-renesas xhci-pci xhci-plat-hcd scsi_common scsi_mod sd_mod usb-storage uas' ;;
+    usb) sd_init_driver_list='usb-common usbcore ehci-hcd ehci-platform ehci-orion xhci-hcd xhci-pci xhci-plat-hcd scsi_common scsi_mod sd_mod usb-storage uas' ;;
 esac
 # OpenWrt modprobe resolves installed module dependencies. Controller probe
 # may legitimately fail on a V4 variant lacking that controller; do not make

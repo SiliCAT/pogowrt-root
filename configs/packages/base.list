@@ -9,7 +9,6 @@ kmod-fs-nfs-v4
 kmod-fs-xfs
 kmod-usb2
 kmod-usb3
-kmod-usb-xhci-pci-renesas
 kmod-usb-storage
 kmod-usb-storage-uas
 lvm2

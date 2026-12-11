@@ -63,7 +63,7 @@ NFSv4 作为镜像中的可用能力选入。通用 V4 早期启动入口仍为 
 
 不固定 USB 端口、控制器 PCI ID、设备序号或 UUID，不按 sdX 名称推断 USB；通过 sysfs 祖先 subsystem 区分 USB/MMC，排除 SATA/iSCSI 等非 USB SCSI 磁盘。加载驱动后完整扫描 15 秒以容纳异步枚举；发现多个匹配、参数重复/非法、未找到匹配、挂载/脚本检查失败时进入维修循环，不自动跨介质回退。仅接受分区上的 VFAT LABEL=BOOT；全盘无分区 FAT 不在本次契约。扫描窗口不能保证发现任意迟到或热插拔设备；多启动盘应显式指定唯一 UUID，克隆 UUID 仍有歧义。该参数由 U-Boot 或其它加载器提供，未指定 UUID 时只能保证选定介质内唯一匹配，不能凭空证明就是加载内核的那一分区。
 
-显式基础包增加 kmod-usb2、kmod-usb3、kmod-usb-xhci-pci-renesas、kmod-usb-storage-uas，依赖展开 USB core、EHCI、xHCI core/PCI/platform、SCSI 及 BOT/UAS；早期按介质加载驱动，允许内建或不适用的控制器，记录模块加载错误，实际设备发现和 FAT 挂载仍必须成立。Renesas 特定型号可能需要外部 renesas_usb_fw.mem，固定版本驱动包不自带该文件；未添加来源/许可未核验的固件，也不主动烧写控制器。Linux USB3 支持不等于 U-Boot 支持 USB3 端口启动。
+显式基础包增加 kmod-usb2、kmod-usb3、kmod-usb-storage-uas，依赖展开 USB core、EHCI、xHCI core/PCI/platform、SCSI 及 BOT/UAS；早期按介质加载驱动，允许内建或不适用的控制器，记录模块加载错误，实际设备发现和 FAT 挂载仍必须成立。Linux USB3 支持不等于 U-Boot 支持 USB3 端口启动。
 
 通用手工引导契约（具体 U-Boot 环境、loadaddr、命令版本与自动引导入口由设备管理员决定）：
 
