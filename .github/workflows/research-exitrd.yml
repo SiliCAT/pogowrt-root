@@ -430,3 +430,68 @@ jobs:
             ${{ runner.temp }}/exitrd-dynamic.tar.gz.sha256
           if-no-files-found: error
           retention-days: 30
+
+  patchless-native-input:
+    name: P03.07 N01-N04 Original ARMv5 procd input / musl list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout research source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Runner observation and source identity
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-native-input-evidence"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          cp -a research/exitrd "$out/source"
+          bash research/exitrd/experiments/observe-runner.sh 2>&1 | tee "$out/runner.log"
+      - name: N01 Fetch fixed official image and extract
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-native-input-evidence"
+          bash research/exitrd/experiments/fetch-native-input.sh "$out" 2>&1 | tee "$out/input.log"
+      - name: N02 N04 Prepare candidate ARM ELF closure
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-native-input-evidence"
+          python3 research/exitrd/experiments/native-elf-closure.py "$out/source-root" "$out" 2>&1 | tee "$out/closure.log"
+      - name: Prepare ephemeral runner QEMU user emulator
+        run: |
+          set -euo pipefail
+          if ! command -v qemu-arm-static; then
+            sudo -n apt-get update
+            sudo -n apt-get install -y --no-install-recommends qemu-user-static
+          fi
+          qemu-arm-static --version
+      - name: N03 Independent ARM926 musl loader list
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/exitrd-native-input-evidence"
+          bash research/exitrd/tests/list-native-input.sh "$out" 2>&1 | tee "$out/loader-list.log"
+      - name: Package native input evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p exitrd-native-input-evidence
+          # Keep source image, extracted root image, manifest, candidate runtime, reports;
+          # source-root is a transient extraction tree, not another distributable.
+          tar --exclude=exitrd-native-input-evidence/source-root \
+            -czf exitrd-native-input.tar.gz exitrd-native-input-evidence
+          sha256sum exitrd-native-input.tar.gz | tee exitrd-native-input.tar.gz.sha256
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-native-input-arm_xscale
+          path: |
+            ${{ runner.temp }}/exitrd-native-input.tar.gz
+            ${{ runner.temp }}/exitrd-native-input.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
