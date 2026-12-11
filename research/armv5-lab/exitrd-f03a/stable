@@ -1,0 +1,8 @@
+#!/bin/sh
+sleep 8
+/bin/sh /.exitrd/exitrd/support/collect T05_SERVICES
+printf 'ExitRD F02c.04 native marker\n' > /exitrd-native-marker
+echo "EXITRD_MARKER_WRITE_RC=$?"
+sha256sum /exitrd-native-marker /overlay/p1-root/upper/exitrd-native-marker
+echo EXITRD_CONTROLLED_REBOOT_REQUEST
+exec /.exitrd/exitrd/support/exit-transaction reboot
