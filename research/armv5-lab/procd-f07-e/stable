@@ -1,0 +1,47 @@
+#!/bin/sh
+/.f07/bin/f07-exit-lab probe
+echo "F07_REFERENCE_PROBE_RC=$?"
+sleep 8
+/bin/sh /.f07/f07/collect T05_SERVICES
+printf 'F07 native root marker\n' > /f07-marker
+echo "F07_MARKER_WRITE_RC=$?"
+sha256sum /f07-marker /overlay/p1-root/upper/f07-marker
+case_id=$(cat /.f07/f07/scenario)
+echo "F07_E_STABLE_CASE=$case_id"
+register_sleep() {
+    ubus -t 2 call service set "{\"name\":\"$1\",\"instances\":{\"instance1\":{\"command\":[\"/bin/sleep\",\"120\"],\"term_timeout\":2}}}"
+    echo "F07_E_REGISTER name=$1 rc=$?"
+}
+worker=
+case "$case_id" in
+    E01a) worker=write ;;
+    E01b) worker=delay ;;
+    E03)
+        for n in f07-extra f07_extra f07.extra; do register_sleep "$n"; done
+        ;;
+    E04|E06)
+        /.f07/bin/f07-worker fd </dev/null &
+        echo "F07_E_UNMANAGED_PID=$!"
+        ;;
+esac
+if [ -n "$worker" ]; then
+    ubus -t 2 call service set "{\"name\":\"f07-work\",\"instances\":{\"instance1\":{\"command\":[\"/.f07/bin/f07-worker\",\"$worker\"],\"term_timeout\":120}}}"
+    echo "F07_E_WORKER_REGISTER_RC=$?"
+fi
+case "$case_id" in
+    E01a|E01b|E04|E06)
+        i=0
+        while [ ! -f /.f07/f07/worker-ready ] && [ "$i" -lt 5 ]; do sleep 1; i=$((i+1)); done
+        if [ -f /.f07/f07/worker-ready ]; then printf 'F07_E_READY='; cat /.f07/f07/worker-ready; echo; else echo F07_E_READY_UNAVAILABLE; fi
+        ;;
+esac
+/bin/sh /.f07/f07/collect T06_BEFORE_REBOOT
+case "$case_id" in
+    E06)
+        echo F07_E_NATIVE_UBUS_BYPASS
+        ubus -t 2 call system reboot '{}'
+        echo "F07_E_NATIVE_UBUS_RC=$?"
+        exit 0
+        ;;
+    *) exec /.f07/bin/f07-exit-lab controlled R02 ;;
+esac
