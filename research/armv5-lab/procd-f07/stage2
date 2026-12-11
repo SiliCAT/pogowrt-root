@@ -6,8 +6,18 @@ trap 'echo F07_STAGE2_ERROR; while :; do /bin/busybox sleep 1; done' EXIT
 [ "$$" = 1 ]
 mode=$("$bb" cat /f07/mode)
 case "$mode" in R00|R01|R02|R03) ;; *) exit 2;; esac
+# Observations must not abort the startup transaction under set -e.
+observe() {
+    printf '\n--- %s ---\n' "$*"
+    if "$@" 2>&1; then
+        rc=0
+    else
+        rc=$?
+    fi
+    printf 'OBS_RC=%s\n' "$rc"
+}
 echo "F07_GROUP=$mode T01_RAM_ROOT"
-"$bb" cat /proc/self/mountinfo
+observe "$bb" cat /proc/self/mountinfo
 i=0
 while [ ! -b /dev/sda ] && [ "$i" -lt 30 ]; do "$bb" sleep 1; i=$((i+1)); done
 [ -b /dev/sda ]
@@ -52,9 +62,9 @@ cd /
 echo "F07_GROUP=$mode T02_FORWARD_PIVOT"
 # Native init will establish live proc/sys/dev/tmp itself.
 # Use retained proc for pre-init observation.
-cat /.f07/proc/self/mountinfo
+observe cat /.f07/proc/self/mountinfo
 for p in sbin/init sbin/procd lib/libc.so usr/lib/libjson-c.so.5.4.0; do
-    /.f07/bin/busybox stat -L -c '%d %i %n' "/$p" "/.f07/$p"
+    observe stat -L -c '%d %i %n' "/$p" "/.f07/$p"
 done
 unset INITRAMFS PREINIT WDTFD
 trap - EXIT
