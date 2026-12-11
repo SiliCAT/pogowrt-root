@@ -1,0 +1,86 @@
+name: Build ExitRD Layout Candidate F05.03-04
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-exitrd-layout.yml'
+      - 'layouts/single-fat-loop-exitrd/**'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare build tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/layout-input"
+          git rev-parse HEAD > "$RUNNER_TEMP/layout-input/source-commit.txt"
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update 2>&1 | tee "$RUNNER_TEMP/layout-input/apt-update.log"
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi python3 2>&1 | tee "$RUNNER_TEMP/layout-input/apt-install.log"
+      - name: Retrieve frozen PogoWrt rootfs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/layout-input"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48826882184" > "$out/rootfs-run.json"
+          jq -e '.conclusion=="success" and .head_sha=="6cb642edc9c16acf5101f0d5a451b0a323481a85"' "$out/rootfs-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16545636077" > "$out/rootfs-artifact.json"
+          jq -e '.digest=="sha256:1e8a419c99cf00280cffdeefb0fe13170f11487daa4a7d74ef57522fe4f24bfd"' "$out/rootfs-artifact.json"
+          gh run download 48826882184 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-rootfs-48826882184-1 --dir "$out/rootfs-download"
+          printf '%s  %s\n' aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629 \
+            "$out/rootfs-download/pogowrt/pogowrt-root-aligned.squashfs" | sha256sum -c -
+      - name: Retrieve exact F02b runtime bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/layout-input"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48868645697" > "$out/runtime-run.json"
+          jq -e '.conclusion=="success" and .head_sha=="a00b6ef133676f8945bdddd60194131745aae433"' "$out/runtime-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16566780985" > "$out/runtime-artifact.json"
+          gh run download 48868645697 --repo "$GITHUB_REPOSITORY" --name exitrd-runtime-f02b-48868645697-1 --dir "$out/runtime-download"
+          printf '%s  %s\n' e8191fb45cefd0caa2309e6b748d91c48908dd4fa012383c412a026582f48c0a \
+            "$out/runtime-download/runtime.tar.gz" | sha256sum -c -
+      - name: Build independent layout
+        id: build
+        run: |
+          set -euo pipefail
+          in="$RUNNER_TEMP/layout-input"
+          bash layouts/single-fat-loop-exitrd/build-layout.sh "$in/rootfs-download/pogowrt/pogowrt-root-aligned.squashfs" "$in/runtime-download/runtime.tar.gz" "$RUNNER_TEMP/layout-build" 2>&1 | tee "$in/build.log"
+      - name: Observe actual delivery
+        if: steps.build.outcome == 'success'
+        run: |
+          set -euo pipefail
+          bash layouts/single-fat-loop-exitrd/report-layout.sh "$RUNNER_TEMP/layout-build" 2>&1 | tee "$RUNNER_TEMP/layout-input/report.log"
+      - name: Upload candidate delivery
+        if: always() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-layout-candidate-f05
+          path: ${{ runner.temp }}/layout-build/delivery/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload independent evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-layout-build-evidence
+          path: |
+            ${{ runner.temp }}/layout-input/*.txt
+            ${{ runner.temp }}/layout-input/*.json
+            ${{ runner.temp }}/layout-input/*.log
+            ${{ runner.temp }}/layout-build/evidence/layout-report.txt
+          if-no-files-found: error
+          retention-days: 30
