@@ -1,0 +1,8 @@
+#!/bin/sh
+# stdout exclusively contains one service name per line; raw JSON to evidence.
+. /usr/share/libubox/jshn.sh
+raw=$(ubus -t 1 call service list '{}') || exit $?
+printf 'F07_C_ENUM_JSON=%s\n' "$raw" >&2
+json_load "$raw" || exit $?
+json_get_keys keys || exit $?
+for name in $keys; do printf '%s\n' "$name"; done

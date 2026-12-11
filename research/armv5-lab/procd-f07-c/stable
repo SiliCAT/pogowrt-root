@@ -1,0 +1,43 @@
+#!/bin/sh
+# Common F07-B probe and broad observations; scenario only changes designated input.
+/.f07/bin/f07-exit-lab probe
+echo "F07_REFERENCE_PROBE_RC=$?"
+sleep 8
+/bin/sh /.f07/f07/collect T05_SERVICES
+printf 'F07 native root marker\n' > /f07-marker
+echo "F07_MARKER_WRITE_RC=$?"
+sha256sum /f07-marker /overlay/p1-root/upper/f07-marker
+case_id=$(cat /.f07/f07/scenario)
+echo "F07_C_STABLE_CASE=$case_id"
+worker= service=
+case "$case_id" in
+    C03w|C03s) worker=write; service=f07-work ;;
+    C04) worker=delay; service=f07-work ;;
+    C07) worker=extra; service=f07-extra ;;
+    C05f) worker=fd ;;
+    C05n) worker=ns ;;
+esac
+if [ -n "$worker" ]; then
+    if [ -n "$service" ]; then
+        ubus -t 2 call service set "{\"name\":\"$service\",\"instances\":{\"instance1\":{\"command\":[\"/.f07/bin/f07-worker\",\"$worker\"],\"term_timeout\":10}}}"
+        echo "F07_C_WORKER_REGISTER_RC=$?"
+    else
+        /.f07/bin/f07-worker "$worker" </dev/null &
+        echo "F07_C_UNMANAGED_PID=$!"
+    fi
+    i=0
+    while [ ! -f /.f07/f07/worker-ready ] && [ "$i" -lt 5 ]; do
+        sleep 1; i=$((i+1))
+    done
+    if [ -f /.f07/f07/worker-ready ]; then
+        printf 'F07_C_READY='; cat /.f07/f07/worker-ready; echo
+    else
+        echo "F07_C_READY_UNAVAILABLE after=5s"
+    fi
+fi
+/bin/sh /.f07/f07/collect T06_BEFORE_REBOOT
+case "$case_id" in
+    C02h) echo F07_C_NATIVE_HALT_REQUEST; exec /sbin/halt ;;
+    C02p) echo F07_C_NATIVE_POWEROFF_REQUEST; exec /sbin/poweroff ;;
+    *) echo F07_NORMAL_REBOOT_REQUEST; exec /sbin/reboot ;;
+esac
