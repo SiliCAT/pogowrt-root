@@ -66,3 +66,9 @@
 ## F05.10.05 新正式交付物独立验收
 
 不再重复四轮 A/B 与晚期回滚专项。只取本次正式 RootFS Artifact16602440796（Run48939954816）及正式 Layout Artifact16602032217（Run48939954791），校核两个 FAT 文件、RootFS、包内 Runtime 固定摘要，用同一模块化 B 内核和原有串口、离线及 FAT 身份门槛跑一次完整正常周期。验证的是新产物取件与组合链路；既有 A/B 和回滚证据基于字节等价的 payload/RootFS，仍不代表新物理环境。预期 F05_10_DIRECT_INPUT_READY、F05_10_FAT_IDENTITY_GATE=PASS、F05_10_DIRECT_DELIVERY_GATE=PASS。未修改运行源码和构建体系，不增加恢复机制，不改 main。通过后可结束当前 QEMU 工程主线，转向 F06 物理 Watchdog 的独立审计。尚有历史工作流依赖（尤其共用 exit-release.h 的旧 F03/F04 源码）、Artifact 长期保留、实际 sd-init、旧 upper 与物理准入等边界；不自动合并 main。
+
+## F05.10.05 新正式交付物独立验收收尾（2026-12-12）
+
+源码 0f4572293ac6fe0b2774effdeab9fa6b07303970，[Run48940348279](https://github.com/SiliCAT/pogowrt-root/actions/runs/48940348279)，Job150523527755 全步骤成功。证据 Artifact16602541398，31488 字节，SHA256 585a99e42d0170179d43cd59b4ba59f65a03c9c8ca1ef57edbc031a1761ba828。实际日志已审核，Artifact ZIP 摘要为 GitHub 元数据，未独立下载复算。实际下载正式 RootFS16602440796、Layout16602032217、H02 B 内核16579220955；F05_10_DIRECT_INPUT_READY。早期 mount18 dev8:0，进入 M 后 parent19，业务期 /.exitrd/storage/boot、反向切根 /storage/boot 均 mount18 parent19；mount_root start RC0，两个 Loop 后端新路径正确，PID1 maps/console 连续，双 Loop poll1 解除及二次 ENXIO，STORAGE_RELEASED、NATIVE_REQUESTED、原生 reboot。Host steps4/4、timeout0、QEMU RC0；FAT/EXT4 fsck0，EXT4 clean 无 needs_recovery，init/package/root/marker cmp0，六个接口路径及第二 Marker 不存在；F05_SERIAL_GATE、F05_OFFLINE_GATE、F05_STATIC_OFFLINE_GATE、F05_10_FAT_IDENTITY_GATE、F05_10_DIRECT_DELIVERY_GATE 均 PASS。FAT 启动前 SHA256 543d45d2ba46e688dc45f93257cb3c3566b597da8976d69f58118b6fb899f7fa，正常退出后 36a14d16c323aa052c544548de81ff1063d18e70ea7b8f572014112078437b63。内部 CONVERGE+COMMIT 15.266s，非完整关机时间。
+
+F05.10.01–05 全部收尾，累计六个正常周期与一个晚期负对照；F05.09.03 单锚点组合构建结束。冻结当前 QEMU 工程输入与运行源码；不继续增加运行期机制。正式产物和 RootFS 与研究候选字节等价，证据仅限已验收输入与环境。尚未完成任意镜像绑定、历史工作流全量依赖审核、Artifact 长期保存、任意 upper 准入、异常断电及物理兼容性。main 保持不变，不解除 QEMU guard。下一阶段 [F06 物理 Watchdog 审计](audit-f06-physical-watchdog.md)。
