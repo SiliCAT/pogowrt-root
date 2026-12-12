@@ -79,15 +79,43 @@ jobs:
             printf 'prefix_busybox_list_rc=%s\n' "$rc" | tee -a "$out/early-applets-result.txt"
           fi
           printf 'busybox_list_rc=%s\n' "$rc" | tee -a "$out/early-applets-result.txt"
-          applet_rc=$rc
+          # A reduced BusyBox may not expose the enumeration interface.
+          # Test the actual applet dispatcher, not the availability of --list.
           jq '[.[] | select(.type=="l" and (.path|test("^(bin|sbin)/")))]' "$out/early-inventory.json" > "$out/early-symlinks.json"
-          for applet in awk tr sha256sum mkdir mount tar mv rm rmdir stat sleep switch_root; do
-            if grep -Fxq "$applet" "$out/early-applets.txt"; then
-              printf '%s\tPRESENT\n' "$applet"
-            else
-              printf '%s\tNOT_OBSERVED\n' "$applet"
-            fi
-          done | tee "$out/bootstrap-applets.txt"
+          applet_rc=0
+          probe() {
+            local name="$1" rc=0
+            sudo -n chroot --userspec=65534:65534 "$root" /.f06-qemu-arm -cpu arm926 /bin/busybox "$name" --help > "$out/probe-output.tmp" 2>&1 || rc=$?
+            {
+              printf '\n===== %s rc=%s =====\n' "$name" "$rc"
+              cat "$out/probe-output.tmp"
+            } >> "$out/applet-probes.log"
+            PROBE_RC=$rc
+          }
+          negative=exitrd_no_such_applet_20261212
+          probe "$negative"
+          if [[ "$PROBE_RC" != 127 ]] || ! grep -Fxq "$negative: applet not found" "$out/probe-output.tmp"; then
+            echo "O07 negative control unavailable" | tee "$out/bootstrap-applets.txt"
+            applet_rc=2
+          else
+            printf 'negative_control\tPASS\t127\n' > "$out/bootstrap-applets.txt"
+            for applet in awk tr sha256sum mkdir mount tar mv rm rmdir stat sleep switch_root; do
+              probe "$applet"
+              if [[ "$PROBE_RC" == 0 ]] && [[ -s "$out/probe-output.tmp" ]] && ! grep -Fq 'applet not found' "$out/probe-output.tmp"; then
+                state=PRESENT
+              elif [[ "$PROBE_RC" == 127 ]] && grep -Fxq "$applet: applet not found" "$out/probe-output.tmp"; then
+                state=MISSING
+                applet_rc=2
+              else
+                state=INCONCLUSIVE
+                applet_rc=2
+              fi
+              printf '%s\t%s\t%s\n' "$applet" "$state" "$PROBE_RC" >> "$out/bootstrap-applets.txt"
+            done
+          fi
+          cat "$out/bootstrap-applets.txt"
+          cat "$out/applet-probes.log"
+          rm -f "$out/probe-output.tmp"
           if [[ -d "$root/lib/modules" ]]; then
             find "$root/lib/modules" -type f -name '*.ko*' -print | sort > "$out/modules-paths.txt"
             while IFS= read -r file; do
@@ -108,7 +136,7 @@ jobs:
           fi
           printf 'Static observation and QEMU user-mode applet probe only; no module insertion, hardware execution or deployment admission.\n'
           if [[ "$applet_rc" != 0 ]]; then
-            echo "O07 applet enumeration remains unavailable" >&2
+            echo "O07 required applet dispatch not fully established" >&2
             exit 2
           fi
       - name: Upload independent observation evidence
