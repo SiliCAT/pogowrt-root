@@ -1,6 +1,6 @@
 # W02 — 通用原生退出动作（当前主线）
 
-日期：2026-12-12。W01 已移入[慢速研究通道](w01-qemu-watchdog-backlog.md)，保留 OPEN。当前 W02.01 源码契约审核完成；W02.02 最小设计候选完成，待确认后实施 W02.03。F06.02 物理交付物、当前实机保持冻结，不触发退出。
+日期：2026-12-12。W01 已移入[慢速研究通道](w01-qemu-watchdog-backlog.md)，保留 OPEN。第一轮 W02.01–05a 研究证据已归档；当前推进 W02.06 原生命令入口，canonical 工程收敛待后续。F06.02 物理交付物、当前实机保持冻结，不触发退出。
 
 ## W02.01 — 原生契约
 
@@ -26,11 +26,15 @@ procd 也接受 SIGINT、SIGPWR 的等价映射，但 ExitRD 只使用表中的�
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| W02.03 | 最小实现、参数/映射夹具、guard/render 编译回归、拒绝非法动作 | OPEN |
-| W02.04 | 现有 ARMv5 实验内核、冻结 RootFS/Runtime、三份独立新介质，实际完整退出 A/B/C | OPEN |
-| W02.05a | 结果与原生动作核对、失败拒绝、离线 FAT/EXT4 与标记/指纹 | OPEN |
+| W02.03 | 最小实现、参数/映射夹具、guard/render 编译回归、拒绝非法动作 | 实验完成 |
+| W02.04 | 现有 ARMv5 实验内核、冻结 RootFS/Runtime、三份独立新介质，实际完整退出 A/B/C | 实验完成 |
+| W02.05a | 结果与原生动作核对、失败拒绝、离线 FAT/EXT4 与标记/指纹 | 实验完成 |
 | W02.05b | 真实计时 Watchdog 联合验证，依赖 W01，单独保留 | DEFERRED |
 
 A/B/C 使用同样的介质初始镜像/数据指纹、相同 RootFS 与实验内核，仅最终动作不同。分别收集 requester ACK、lock、服务收敛、reverse pivot、PID1 maps/console、oldroot、两 Loop ENXIO、FAT RO/umount、STORAGE_RELEASED、NATIVE_REQUESTED、实际 signal、Guest 最终 kernel 日志及 Host QMP/退出状态。reboot 保留既有 -no-reboot 回归；halt 可能保持 QEMU 进程，须区分已观察到 kernel halt 后的有意 host teardown 与未完成事务的 timeout；poweroff 要区分 QEMU shutdown、kernel halt fallback、未完成/异常复位。若现有 versatilepb 缺少真正 poweroff handler，先如实记录动作分发和 fallback 证据，不假装已验证真正 poweroff，另评估适合的测试平台。正常释放后才可作离线检查，任何非预期 reset/timeout/失败留证，不自动重试。负例至少验证缺失/额外/非法参数不取得锁、不发信号，以及一条已有受阻路径没有任何 native request。不得把静态夹具当物理硬件验收。构建报告遵守 AGENTS.md，记录观察值，不新增自动准入判定。
 
 主线不等待 W01 深度研究：W02.03/04/05a 可用无 Watchdog 的既有实验内核完成，结论仅限退出机制；W02.05b 后续在 W01 完成后补做。回归 F06.04 前重新审查物理候选与实验动作、介质/恢复准入；不因 QEMU 成功就声称 Orion poweroff 安全。
+
+## W02.06 — 第二轮
+
+[第一轮证据](evidence-w02-round1.md) 已归档；[第二轮实验](../../../research/armv5-lab/exitrd-w02-r2/README.md) 先创建只读 RAM upper 的局部 /sbin Overlay，再建立既有 Bind。将目录挂载纳入现有可逆 MS_MOVE，反向 pivot 后先正常卸载该层，再释放底层存储。仅显式无参数原生命令入口，拒绝其他选项，无自动杀会话。测试三动作、重复启动、自然 Shell、晚期失败回滚。直接 BusyBox/ubus/信号仍可旁路；只读 /sbin 对软件包变更的影响未资格认定。冻结 canonical 和物理交付不变。

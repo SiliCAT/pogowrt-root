@@ -1,0 +1,174 @@
+name: ExitRD W02.06 command entry round 2
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/exitrd-nonpersistent]
+    paths:
+      - '.github/workflows/research-exitrd-w02-r2.yml'
+      - 'research/armv5-lab/exitrd-w02-r2/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare isolated tools
+        run: |
+          set -euo pipefail
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi mtools dosfstools e2fsprogs python3
+      - name: Reuse exact round-1 input medium and kernel
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/w02"
+          mkdir "$out"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16609405413" > "$out/16609405413.json"
+          jq -e '.digest=="sha256:3c52a1b393c979f11daecb350df2438b349a99902e998da6bbc0cd98faebfc06" and .expired==false' "$out/16609405413.json"
+          gh run download 48956251158 --repo "$GITHUB_REPOSITORY" --name w02-qemu-only-inputs --dir "$out/input"
+          (cd "$out/input"; sha256sum -c w02-input.sha256)
+          tar -xOf "$out/input/delivery/boot/exitrd-bootstrap.tar.gz" runtime.tar.gz > "$out/runtime.tar.gz"
+          printf '%s  %s\n' bb1d439e2166cc81c253f733074c3e89b0711d581877319cff32994e3a08c2d2 "$out/runtime.tar.gz" | sha256sum -c -
+      - name: Render isolated entry integration
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/w02"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          cp -a layouts/single-fat-loop-exitrd "$out/source"
+          python3 research/armv5-lab/exitrd-w02/render.py "$out/source"
+          cp -a "$out/source" "$out/r1-source"
+          python3 research/armv5-lab/exitrd-w02-r2/render.py "$out/source"
+          diff -ru "$out/r1-source" "$out/source" > "$out/r2-source.diff" || test "$?" = 1
+          cat "$out/r2-source.diff"
+          python3 -m py_compile research/armv5-lab/exitrd-w02-r2/serial.py
+          sh -n "$out/source/stage2-layout.sh"
+          bash "$out/source/build-layout.sh" "$out/input/rootfs/pogowrt/pogowrt-root-aligned.squashfs" "$out/runtime.tar.gz" "$out/build" | tee "$out/build.log"
+      - name: Prepare same initial upper and new paired delivery
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/w02"
+          mkdir "$out/share"
+          cp -a "$out/input"/{lab-fat.img,overlay.img,initramfs.cpio.gz,kernel,rootfs} "$out/share/"
+          cp -a "$out/build/delivery" "$out/share/"
+          cd "$out/share"
+          mcopy -o -i lab-fat.img delivery/boot/init ::/boot/init
+          mcopy -o -i lab-fat.img delivery/boot/exitrd-bootstrap.tar.gz ::/boot/exitrd-bootstrap.tar.gz
+          mcopy -i lab-fat.img ::/openwrt/overlay.img "$out/overlay.initial"
+          cmp overlay.img "$out/overlay.initial"
+          fsck.fat -n lab-fat.img | tee "$out/initial-fat.log"
+          e2fsck -fn overlay.img | tee "$out/initial-ext4.log"
+          sha256sum lab-fat.img overlay.img initramfs.cpio.gz kernel/zImage kernel/versatile-pb.dtb delivery/boot/init delivery/boot/exitrd-bootstrap.tar.gz rootfs/pogowrt/pogowrt-root-aligned.squashfs > w02-input.sha256
+          cat w02-input.sha256 | tee "$out/w02-r2-input.sha256"
+      - name: Upload isolated input
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: w02-r2-qemu-only-inputs
+          path: ${{ runner.temp }}/w02/share/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Upload build evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: w02-r2-build-evidence
+          path: |
+            ${{ runner.temp }}/w02/*.txt
+            ${{ runner.temp }}/w02/*.json
+            ${{ runner.temp }}/w02/*.log
+            ${{ runner.temp }}/w02/*.sha256
+            ${{ runner.temp }}/w02/*.diff
+          retention-days: 30
+          if-no-files-found: error
+  matrix:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [A, B, C, D, E]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: w02-r2-qemu-only-inputs
+          path: ${{ runner.temp }}/w02
+      - name: Prepare tools and verify immutable starting inputs
+        run: |
+          set -euo pipefail
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends qemu-system-arm dosfstools mtools e2fsprogs python3
+          out="$RUNNER_TEMP/w02"
+          (cd "$out"; sha256sum -c w02-input.sha256)
+          qemu-system-arm --version | tee "$out/qemu-version.txt"
+          sha256sum "$out/lab-fat.img" | tee "$out/fat-before.sha256"
+      - name: Observe guest lifecycle and offline media
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/w02"
+          case_id="${{ matrix.case }}"
+          extra=""
+          if [[ "$case_id" == E ]]; then extra=" exitrd.w02.rollback=1"; fi
+          cycles=1
+          if [[ "$case_id" == A ]]; then cycles=2; fi
+          for cycle in $(seq "$cycles"); do
+            export W02_CYCLE="$cycle"
+            ev="$out/cycle-$cycle"
+            mkdir "$ev"
+            for item in delivery rootfs lab-fat.img; do ln -s "$out/$item" "$ev/$item"; done
+            sha256sum "$out/lab-fat.img" | tee "$ev/fat-before.sha256"
+            if [[ "$cycle" == 2 ]]; then
+              cmp "$out/cycle-1/fat-after.sha256" "$ev/fat-before.sha256"
+            fi
+            rc=0
+            python3 research/armv5-lab/exitrd-w02-r2/serial.py "$ev" "$case_id" qemu-system-arm \
+              -M versatilepb -cpu arm926 -m 128M -accel tcg -display none -serial stdio -monitor none -nic none \
+              -kernel "$out/kernel/zImage" -dtb "$out/kernel/versatile-pb.dtb" -initrd "$out/initramfs.cpio.gz" \
+              -drive "file=$out/lab-fat.img,if=scsi,format=raw,cache=writeback" \
+              -append "console=ttyAMA0,115200 rdinit=/init panic=1 exitrd.lab=1$extra" -no-reboot 2>&1 | tee "$ev/serial.log" || rc=$?
+            echo "SERIAL_EXEC_RC=$rc" | tee "$ev/serial-exec.txt"
+            bash research/armv5-lab/exitrd-w02/offline.sh "$ev" 2>&1 | tee "$ev/offline.log"
+            if [[ "$cycle" == 2 ]]; then
+              debugfs -R "dump /p1-root/upper/w02-repeat-marker $ev/repeat-marker.offline" "$ev/overlay.offline.img" 2>&1 | tee "$ev/repeat-marker.log"
+              printf '%s\n' 'W02 round2 second boot' > "$ev/repeat-marker.expected"
+              repeat_rc=0
+              cmp "$ev/repeat-marker.offline" "$ev/repeat-marker.expected" || repeat_rc=$?
+              echo "REPEAT_MARKER_COMPARE_RC=$repeat_rc" | tee -a "$ev/repeat-marker.log"
+            fi
+            sha256sum "$out/lab-fat.img" | tee "$ev/fat-after.sha256"
+            # A report does not decide whether to run the independent second observation.
+            # A harness execution error is recorded and reported after evidence collection.
+            echo "$rc" > "$ev/harness-exit.txt"
+          done
+          for f in "$out"/cycle-*/harness-exit.txt; do test "$(cat "$f")" = 0; done
+      - name: Retain independent case observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: w02-r2-case-${{ matrix.case }}
+          path: |
+            ${{ runner.temp }}/w02/*.txt
+            ${{ runner.temp }}/w02/*.json
+            ${{ runner.temp }}/w02/*.jsonl
+            ${{ runner.temp }}/w02/*.log
+            ${{ runner.temp }}/w02/*.sha256
+            ${{ runner.temp }}/w02/cycle-*/*.txt
+            ${{ runner.temp }}/w02/cycle-*/*.json
+            ${{ runner.temp }}/w02/cycle-*/*.jsonl
+            ${{ runner.temp }}/w02/cycle-*/*.log
+            ${{ runner.temp }}/w02/cycle-*/*.sha256
+            ${{ runner.temp }}/w02/cycle-*/marker.offline
+            ${{ runner.temp }}/w02/cycle-*/repeat-marker.offline
+            ${{ runner.temp }}/w02/cycle-*/*.expected
+          retention-days: 30
+          if-no-files-found: error
