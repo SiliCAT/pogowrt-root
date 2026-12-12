@@ -109,9 +109,50 @@ mount_state /sysroot "$rootid" "$rootmm" overlay rw
 stage=identity-observation
 observe "$support/verify-live" /sysroot / "$support/verify-plan.tsv"
 # No admission policy based on observation RC. Only frozen normal input in this experiment.
+# F05.07: classify all persistent handoff objects before modifying any of them.
+# This is an exact frozen-layout contract, not a migration or repair mechanism.
+stage=handoff-admission
+handoff_dir=/sysroot/.exitrd
+handoff_entry=/sysroot/sbin/exitrd
+handoff_wrapper=/sysroot/sbin/mount_root
+handoff_temp=/sysroot/sbin/.mount_root.exitrd-new
+handoff_target=/.exitrd/exitrd/support/exitrd
+absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+owned_mode() { [ "$("$bb" stat -c '%u:%g:%a' "$1")" = "0:0:$2" ]; }
+empty_dir() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    for item in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        absent "$item" || return 1
+    done
+}
+handoff_reject() {
+    echo "EXITRD_HANDOFF_CONFLICT object=$1"
+    exit 1
+}
+[ -d /sysroot/sbin ] && [ ! -L /sysroot/sbin ] || handoff_reject sbin
+absent "$handoff_temp" || handoff_reject temporary-wrapper
+[ -f "$handoff_wrapper" ] && [ ! -L "$handoff_wrapper" ] || handoff_reject wrapper-type
+owned_mode "$handoff_wrapper" 755 || handoff_reject wrapper-metadata
+if absent "$handoff_dir" && absent "$handoff_entry"; then
+    [ -f /storage/rom/sbin/mount_root ] && [ ! -L /storage/rom/sbin/mount_root ] || handoff_reject lower-wrapper
+    "$bb" cmp -s "$handoff_wrapper" /storage/rom/sbin/mount_root || handoff_reject first-wrapper
+    handoff_mode=install
+elif ! absent "$handoff_dir" && ! absent "$handoff_entry"; then
+    empty_dir "$handoff_dir" && owned_mode "$handoff_dir" 755 || handoff_reject directory
+    [ -L "$handoff_entry" ] && owned_mode "$handoff_entry" 777 || handoff_reject entry-type
+    # Preserve trailing newlines in the comparison; never dereference the link.
+    [ "$("$bb" readlink "$handoff_entry" && printf '.')" = "$(printf '%s\n.' "$handoff_target")" ] || handoff_reject entry-target
+    "$bb" cmp -s "$handoff_wrapper" "$support/mount_root" || handoff_reject wrapper-content
+    handoff_mode=reuse
+else
+    handoff_reject incomplete-installation
+fi
+echo "EXITRD_HANDOFF_ADMITTED mode=$handoff_mode"
 stage=prepare-handoff
-[ ! -e /sysroot/.exitrd ] && [ ! -L /sysroot/.exitrd ]
-for p in .exitrd boot rom overlay dev proc sys tmp; do safe_dir "/sysroot/$p"; done
+if [ "$handoff_mode" = install ]; then
+    "$bb" mkdir -m 0755 "$handoff_dir"
+fi
+for p in boot rom overlay dev proc sys tmp; do safe_dir "/sysroot/$p"; done
 # Native init may reopen the live console before coldplug creates its /dev.
 # Keep the early management console separate and retain any valid live node.
 stage=live-console
@@ -125,17 +166,15 @@ fi
 echo EXITRD_LIVE_CONSOLE_READY
 stage=prepare-handoff
 printf '%s\n' "$bootid $bootmm $romid $loop0mm $upperid $loop1mm $rootid $rootmm" > /exitrd/storage.state
-# Persistent wrapper follows original layout's atomic install concept.
-# No experimental preinit or automatic shutdown hooks in this package.
-[ -d /sysroot/sbin ] && [ ! -L /sysroot/sbin ]
-[ -f /sysroot/sbin/mount_root ] && [ ! -L /sysroot/sbin/mount_root ]
-[ ! -e /sysroot/sbin/.mount_root.exitrd-new ] && [ ! -L /sysroot/sbin/.mount_root.exitrd-new ]
-"$bb" cp "$support/mount_root" /sysroot/sbin/.mount_root.exitrd-new
-"$bb" chmod 0755 /sysroot/sbin/.mount_root.exitrd-new
-"$bb" mv -f /sysroot/sbin/.mount_root.exitrd-new /sysroot/sbin/mount_root
-# Install an explicit administrator entry; never replace an unrelated path.
-[ ! -e /sysroot/sbin/exitrd ] && [ ! -L /sysroot/sbin/exitrd ]
-"$bb" ln -s /.exitrd/exitrd/support/exitrd /sysroot/sbin/exitrd
+# Only the first installation writes the wrapper and entry. A validated
+# repeat boot leaves all three persistent handoff objects unchanged.
+if [ "$handoff_mode" = install ]; then
+    "$bb" cp "$support/mount_root" "$handoff_temp"
+    "$bb" chmod 0755 "$handoff_temp"
+    "$bb" mv -f "$handoff_temp" "$handoff_wrapper"
+    "$bb" ln -s "$handoff_target" "$handoff_entry"
+fi
+echo "EXITRD_HANDOFF_READY mode=$handoff_mode"
 stage=residency
 count=0
 while IFS= read -r p; do
