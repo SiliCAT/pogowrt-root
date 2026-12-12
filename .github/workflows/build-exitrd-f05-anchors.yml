@@ -1,0 +1,114 @@
+name: ARMv5 ExitRD F05.08 Static Anchor Candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/exitrd-nonpersistent]
+    paths:
+      - '.github/workflows/build-exitrd-f05-anchors.yml'
+      - 'research/armv5-lab/exitrd-f05-anchors/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare isolated host tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/anchors/evidence"
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends squashfs-tools python3 binutils gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi
+      - name: Derive rootfs with two immutable directories
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/anchors"
+          cd "$out"
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > evidence/source-commit.txt
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16545636077" > evidence/rootfs-artifact.json
+          jq -e '.digest=="sha256:1e8a419c99cf00280cffdeefb0fe13170f11487daa4a7d74ef57522fe4f24bfd" and .expired==false' evidence/rootfs-artifact.json
+          gh run download 48826882184 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-rootfs-48826882184-1 --dir original
+          original=original/pogowrt/pogowrt-root-aligned.squashfs
+          printf '%s  %s\n' aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629 "$original" | tee evidence/original.sha256 | sha256sum -c -
+          sudo -n unsquashfs -no-progress -processors 2 -d source-original "$original"
+          test ! -e source-original/.exitrd && test ! -L source-original/.exitrd
+          test ! -e source-original/boot && test ! -L source-original/boot
+          mkdir -p addition/.exitrd addition/boot rootfs
+          chmod 0755 addition/.exitrd addition/boot
+          cp "$original" rootfs/pogowrt-root-aligned.squashfs
+          mksquashfs addition rootfs/pogowrt-root-aligned.squashfs -all-root -processors 2 -no-progress 2>&1 | tee evidence/append.log
+          image=rootfs/pogowrt-root-aligned.squashfs
+          size=$(stat -c %s "$image")
+          truncate -s "$(( (size+4095)/4096*4096 ))" "$image"
+          sudo -n unsquashfs -no-progress -processors 2 -d source-derived "$image"
+          sudo -n python3 "$GITHUB_WORKSPACE/research/armv5-lab/exitrd-f05-anchors/audit-tree.py" source-original source-derived | tee evidence/tree-audit.log
+          sha256sum -c evidence/original.sha256
+          sha256sum "$image" | tee evidence/derived.sha256
+          unsquashfs -s "$image" | tee evidence/derived-superblock.txt
+      - name: Reconstruct and compare runtime closure
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/anchors"
+          cd "$out"
+          mkdir frozen
+          git -C "$GITHUB_WORKSPACE" archive 5ad25c567ad9541c97617101241881c3982bec04 layouts/single-fat-loop-exitrd | tar -xf - -C frozen
+          src="$out/frozen/layouts/single-fat-loop-exitrd"
+          image=rootfs/pogowrt-root-aligned.squashfs
+          python3 "$src/build-runtime.py" --root source-derived --image "$image" --out runtime
+          mkdir reference
+          gh run download 48868645697 --repo "$GITHUB_REPOSITORY" --name exitrd-runtime-f02b-48868645697-1 --dir reference
+          printf '%s  %s\n' e8191fb45cefd0caa2309e6b748d91c48908dd4fa012383c412a026582f48c0a reference/runtime.tar.gz | sha256sum -c -
+          tar -xzf reference/runtime.tar.gz -C reference
+          for file in files.sha256 aliases.tsv residency.list; do cmp "reference/$file" "runtime/$file"; done
+          jq -S 'del(.source)' reference/manifest.json > evidence/manifest-reference-no-source.json
+          jq -S 'del(.source)' runtime/manifest.json > evidence/manifest-derived-no-source.json
+          cmp evidence/manifest-reference-no-source.json evidence/manifest-derived-no-source.json
+          cp runtime/manifest.json evidence/
+          sha256sum runtime/runtime.tar.gz runtime/manifest.json | tee evidence/runtime.sha256
+          echo ANCHOR_RUNTIME_GATE=PASS
+      - name: Build independent static-anchor delivery candidate
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/anchors"
+          cd "$out"
+          src="$out/frozen/layouts/single-fat-loop-exitrd"
+          python3 "$GITHUB_WORKSPACE/research/armv5-lab/exitrd-f05-nonpersistent/variant.py" "$src" B
+          python3 "$GITHUB_WORKSPACE/research/armv5-lab/exitrd-f05-anchors/render.py" "$src" "$out/rootfs/pogowrt-root-aligned.squashfs" "$out/runtime"
+          for file in stage2-layout.sh transaction.c build-layout.sh; do
+            git -C "$GITHUB_WORKSPACE" show 5ad25c567ad9541c97617101241881c3982bec04:layouts/single-fat-loop-exitrd/"$file" > "$out/$file.base"
+            rc=0
+            diff -u "$out/$file.base" "$src/$file" > "evidence/$file.diff" || rc=$?
+            test "$rc" -eq 1
+          done
+          bash "$src/build-layout.sh" rootfs/pogowrt-root-aligned.squashfs runtime/runtime.tar.gz "$out/build" 2>&1 | tee evidence/build.log
+          bash "$src/report-layout.sh" "$out/build" | tee evidence/layout-report.log
+          cp "$src/build-layout.sh" evidence/rendered-build-layout.sh
+          mkdir delivery
+          cp -a build/delivery/. delivery/
+          cp rootfs/pogowrt-root-aligned.squashfs delivery/
+          cp runtime/runtime.tar.gz delivery/
+          (cd delivery; sha256sum pogowrt-root-aligned.squashfs runtime.tar.gz boot/init boot/exitrd-bootstrap.tar.gz > ALL-SHA256SUMS)
+      - name: Upload exact candidate bundle
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: exitrd-f05-static-anchor-candidate
+          path: ${{ runner.temp }}/anchors/delivery/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload independent evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: exitrd-f05-static-anchor-evidence
+          path: ${{ runner.temp }}/anchors/evidence/
+          if-no-files-found: error
+          retention-days: 30
