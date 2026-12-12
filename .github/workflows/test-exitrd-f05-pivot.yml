@@ -1,0 +1,93 @@
+name: ARMv5 ExitRD F05.08.03 Pivot Landing Topology
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/exitrd-nonpersistent]
+    paths:
+      - '.github/workflows/test-exitrd-f05-pivot.yml'
+      - 'research/armv5-lab/exitrd-f05-pivot/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    name: Pivot landing ${{ matrix.nested }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        nested: [0, 1]
+    env:
+      NESTED: ${{ matrix.nested }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare isolated tools
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/pivot"
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends qemu-system-arm cpio squashfs-tools gcc-arm-linux-gnueabi libc6-dev-armel-cross
+      - name: Retrieve frozen inputs and inspect native mount anchors
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pivot"
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > source-commit.txt
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16545636077" > rootfs-artifact.json
+          jq -e '.digest=="sha256:1e8a419c99cf00280cffdeefb0fe13170f11487daa4a7d74ef57522fe4f24bfd" and .expired==false' rootfs-artifact.json
+          gh run download 48826882184 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-rootfs-48826882184-1 --dir rootfs
+          image=rootfs/pogowrt/pogowrt-root-aligned.squashfs
+          printf '%s  %s\n' aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629 "$image" | sha256sum -c -
+          unsquashfs -ll "$image" > rootfs-list.txt
+          grep -E ' squashfs-root(/(mnt|boot|dev|rom|overlay|proc|sys|tmp|\.exitrd))?$' rootfs-list.txt || :
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16497060495" > kernel-artifact.json
+          jq -e '.digest=="sha256:4e00ee852155b965a6e7376fd292b058c0bcc289c912d599a5226d2877f47757" and .expired==false' kernel-artifact.json
+          gh run download 48735025004 --repo "$GITHUB_REPOSITORY" --name armv5-lab-kernel --dir kernel-download
+          (cd kernel-download; sha256sum -c armv5-lab-kernel.tar.gz.sha256; tar -xzf armv5-lab-kernel.tar.gz -C ..)
+          (cd kernel; sha256sum -c SHA256SUMS)
+      - name: Build minimal topology probe
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pivot"
+          mkdir -p "$out/guest/dev"
+          arm-linux-gnueabi-gcc -march=armv5te -mfloat-abi=soft -Os -Wall -Wextra -Werror -static -DNESTED="$NESTED" "$GITHUB_WORKSPACE/research/armv5-lab/exitrd-f05-pivot/probe.c" -o "$out/guest/init"
+          sudo -n mknod "$out/guest/dev/console" c 5 1
+          (cd "$out/guest"; find . -print0 | sort -z | cpio --null -o -H newc --owner=0:0) | gzip -n > "$out/initramfs.cpio.gz"
+          sha256sum "$out/initramfs.cpio.gz" > "$out/initramfs.sha256"
+      - name: Execute read-only topology control
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/pivot"
+          image=rootfs/pogowrt/pogowrt-root-aligned.squashfs
+          sha256sum "$image" > rootfs-before.sha256
+          rc=0
+          timeout -k 5s 90s qemu-system-arm -M versatilepb -cpu arm926 -m 128M -accel tcg -display none -serial stdio -monitor none -nic none \
+            -kernel kernel/zImage -dtb kernel/versatile-pb.dtb -initrd initramfs.cpio.gz \
+            -drive "file=$image,if=scsi,format=raw,readonly=on" \
+            -append 'console=ttyAMA0,115200 rdinit=/init panic=1' -no-reboot > serial.log 2>&1 || rc=$?
+          cat serial.log
+          echo "PIVOT_PROBE_QEMU_RC=$rc"
+          sha256sum -c rootfs-before.sha256
+          test "$rc" -eq 0
+          for marker in FORWARD_OK REVERSE_OK LIVE_UNMOUNTED GATE=PASS; do grep -Fq "PIVOT_PROBE_$marker" serial.log; done
+          if [[ "$NESTED" == 1 ]]; then
+            grep -Fq PIVOT_PROBE_RAM_CHILDREN_READY serial.log
+            grep -Fq PIVOT_PROBE_TRANSIENT_UNMOUNTED serial.log
+          fi
+          ! grep -Fq PIVOT_PROBE_FAIL serial.log
+      - name: Upload probe evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: exitrd-pivot-landing-${{ matrix.nested }}
+          path: |
+            ${{ runner.temp }}/pivot/*.txt
+            ${{ runner.temp }}/pivot/*.json
+            ${{ runner.temp }}/pivot/*.sha256
+            ${{ runner.temp }}/pivot/*.log
+          if-no-files-found: error
+          retention-days: 30
