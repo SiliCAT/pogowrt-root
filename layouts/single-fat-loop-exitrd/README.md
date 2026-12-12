@@ -1,6 +1,8 @@
 # single-fat-loop-exitrd — 实验 Layout
 
-**F05.03–04 独立工程候选产物；仅限冻结 QEMU 实验，禁止物理部署。**
+**F05.09 非持久化工程候选；仅限冻结 QEMU 实验，禁止物理部署。**
+
+F05.03–04 与 F05.07 历史方案仅用于历史证据；本目录当前以 F05.08 P03 通过实测的实现为准。
 
 工程契约：[ExitRD v0.2](../../docs/research/exitrd/controlled-architecture-v0.2.md)。现有 single-fat-loop/init v0.1（blob 42c3349ab9b22f36d1343cc7d4687f76d4aaf35e）保持冻结。该目录与生产 Layout 无自动接入关系。
 
@@ -32,6 +34,10 @@
 
 ## F05.03–04 独立 Layout 候选包
 
-`build-layout.sh ROOTFS RUNTIME OUT` 直接编译静态 storage-tool、verify-live、transaction.c、request.c；只使用 Layout 工程源，不读取 research 或实验钩子。FAT 交付文件为 boot/init 与 boot/exitrd-bootstrap.tar.gz，SHA256SUMS 与 README.txt 放在交付目录供主机核验，不要求复制到 FAT。输入冻结为 F02b 的同一 RootFS 和 Runtime。EXT4 overlay.img 独立准备；本构建不生成或格式化介质。`stage2-layout.sh` 不安装 preinit/S99/collect/stable，原 stage2.sh 冻结用于历史回归。只安装 /sbin/exitrd -> /.exitrd/exitrd/support/exitrd，不覆盖已有对象。
+`build-layout.sh ROOTFS RUNTIME OUT` 直接编译静态 storage-tool、verify-live、transaction.c、request.c；只使用 Layout 工程源，不读取 research 或实验钩子。FAT 交付文件为 boot/init 与 boot/exitrd-bootstrap.tar.gz，SHA256SUMS 与 README.txt 放在交付目录供主机核验，不要求复制到 FAT。输入冻结为 F02b 的同一 RootFS 和 Runtime。EXT4 overlay.img 独立准备；本构建不生成或格式化介质。`stage2-layout.sh` 不安装 preinit/S99/collect/stable，原 stage2.sh 冻结用于历史回归。F05.03–04 曾安装 /sbin/exitrd 链接；F05.09 不再创建该入口。
 
-管理员入口候选 `exitrd reboot`：静态请求程序 fork、setsid、chdir /、重定向 stdin 至 RAM /dev/null、stdout/stderr 至 RAM console、关闭继承额外 FD、固定环境 exec 事务。父进程收到 CLOEXEC 管道 EOF 只表示交接管道关闭（异常死亡也可能 EOF），不是锁或成功确认；必须查看串口真实状态。管理员必须退出原会话，其他任务若不收敛则原事务阻塞，不实施任意 kill。仍保留原 QEMU cmdline guard，不宣称物理准入；首次干净 upper 测试限定，既有 .exitrd/entry 及重复启动待 F05.06。真实 sd-init/模块与节点、看门狗、启动身份准入和原生旁路未解决。F05.03–04 仅构建与静态观察，入口执行与独立交付物的启动/退出回归待后续实测。
+当前管理员入口 `/.exitrd/exitrd/support/exitrd reboot`：静态请求程序 fork、setsid、chdir /、重定向 stdin 至 RAM /dev/null、stdout/stderr 至 RAM console、关闭继承额外 FD、固定环境 exec 事务。父进程收到 CLOEXEC 管道 EOF 只表示交接管道关闭（异常死亡也可能 EOF），不是锁或成功确认；必须查看串口真实状态。管理员必须退出原会话，其他任务若不收敛则原事务阻塞，不实施任意 kill。仍保留原 QEMU cmdline guard，不宣称物理准入；F05.08 已验证同一新介质两轮完整正常生命周期，不接受历史接口迁移。真实 sd-init/模块与节点、看门狗、启动身份准入和原生旁路未解决。F05.03–04 仅构建与静态观察，入口执行与独立交付物的启动/退出回归待后续实测。
+
+## F05.09 非持久化收敛
+
+取用 F05.08 的冻结 P03 实现：只读 SquashFS 预置 /.exitrd 与 /boot 两个空目录，原生 Console 节点，直接 RAM 请求入口，mount_root 文件 Bind Mount 及现有事务的可回滚 MS_MOVE。启动不创建持久化接口对象，不提供复用、迁移或清理历史接口业务。RootFS 和 Runtime 固定为 Artifact16590609912 中已验收的配套输入。正式 build-layout.sh 直接编译本目录源码，不读取 research 或动态转换代码。F05.09 首先要求 boot/init 和 boot/exitrd-bootstrap.tar.gz 与冻结 P03 交付逐字节一致；README 与构建证据不属于 FAT payload。尚未合并 main。RootFS 正式配方接入及历史回归隔离、上层冲突/whiteout 准入和物理 watchdog 独立处理。当前只证明冻结 RootFS 和干净起始 upper 的正常周期与两个特定回滚失败场景，不宣称任意 upper 或异常断电恢复。

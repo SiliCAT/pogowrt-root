@@ -250,6 +250,16 @@ static int controlled(void){
         fclose(list);
         if(err){free(before);return blocked("ELF mount move");}
     }
+    /* Extra transient file bind, not an ELF residency role. Move through the
+     * existing reversible mount transaction after service convergence. */
+    if(!same(sid("/sbin/mount_root"),sid("/.exitrd/exitrd/support/mount_root")) ||
+       move_one("/sbin/mount_root","/.exitrd/kept-elf/mount-root-wrapper",1)) {
+        free(before);return blocked("wrapper mount move");
+    }
+    if(!same(sid("/.exitrd/kept-elf/mount-root-wrapper"),sid("/.exitrd/exitrd/support/mount_root"))) {
+        free(before);return blocked("wrapper mount identity");
+    }
+    puts("EXITRD_WRAPPER_MOVED");
     if(tasks(0,0)!=0||now()-start>180.0){free(before);return blocked("late residual or budget");}
     if(move_one("/proc","/.exitrd/live-proc",0)){free(before);return blocked("proc move");}
     if(chdir("/.exitrd")||syscall(SYS_pivot_root,".","sysroot")){

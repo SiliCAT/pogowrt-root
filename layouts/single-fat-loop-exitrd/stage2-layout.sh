@@ -109,72 +109,39 @@ mount_state /sysroot "$rootid" "$rootmm" overlay rw
 stage=identity-observation
 observe "$support/verify-live" /sysroot / "$support/verify-plan.tsv"
 # No admission policy based on observation RC. Only frozen normal input in this experiment.
-# F05.07: classify all persistent handoff objects before modifying any of them.
-# This is an exact frozen-layout contract, not a migration or repair mechanism.
-stage=handoff-admission
-handoff_dir=/sysroot/.exitrd
-handoff_entry=/sysroot/sbin/exitrd
-handoff_wrapper=/sysroot/sbin/mount_root
-handoff_temp=/sysroot/sbin/.mount_root.exitrd-new
-handoff_target=/.exitrd/exitrd/support/exitrd
-absent() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
-owned_mode() { [ "$("$bb" stat -c '%u:%g:%a' "$1")" = "0:0:$2" ]; }
-empty_dir() {
-    [ -d "$1" ] && [ ! -L "$1" ] || return 1
-    for item in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-        absent "$item" || return 1
-    done
-}
-handoff_reject() {
-    echo "EXITRD_HANDOFF_CONFLICT object=$1"
-    exit 1
-}
-[ -d /sysroot/sbin ] && [ ! -L /sysroot/sbin ] || handoff_reject sbin
-absent "$handoff_temp" || handoff_reject temporary-wrapper
-[ -f "$handoff_wrapper" ] && [ ! -L "$handoff_wrapper" ] || handoff_reject wrapper-type
-owned_mode "$handoff_wrapper" 755 || handoff_reject wrapper-metadata
-if absent "$handoff_dir" && absent "$handoff_entry"; then
-    [ -f /storage/rom/sbin/mount_root ] && [ ! -L /storage/rom/sbin/mount_root ] || handoff_reject lower-wrapper
-    "$bb" cmp -s "$handoff_wrapper" /storage/rom/sbin/mount_root || handoff_reject first-wrapper
-    handoff_mode=install
-elif ! absent "$handoff_dir" && ! absent "$handoff_entry"; then
-    empty_dir "$handoff_dir" && owned_mode "$handoff_dir" 755 || handoff_reject directory
-    [ -L "$handoff_entry" ] && owned_mode "$handoff_entry" 777 || handoff_reject entry-type
-    # Preserve trailing newlines in the comparison; never dereference the link.
-    [ "$("$bb" readlink "$handoff_entry" && printf '.')" = "$(printf '%s\n.' "$handoff_target")" ] || handoff_reject entry-target
-    "$bb" cmp -s "$handoff_wrapper" "$support/mount_root" || handoff_reject wrapper-content
-    handoff_mode=reuse
-else
-    handoff_reject incomplete-installation
-fi
-echo "EXITRD_HANDOFF_ADMITTED mode=$handoff_mode"
 stage=prepare-handoff
-if [ "$handoff_mode" = install ]; then
-    "$bb" mkdir -m 0755 "$handoff_dir"
-fi
-for p in boot rom overlay dev proc sys tmp; do safe_dir "/sysroot/$p"; done
+# Immutable RootFS mountpoint contract: no generated persistent interfaces.
+# Reject upper conflicts; never create, delete or migrate historical objects.
+for p in .exitrd boot; do
+    [ -d "/storage/rom/$p" ] && [ ! -L "/storage/rom/$p" ] || exit 1
+    [ ! -e "/storage/upper/p1-root/upper/$p" ] && [ ! -L "/storage/upper/p1-root/upper/$p" ] || exit 1
+    for item in "/sysroot/$p"/* "/sysroot/$p"/.[!.]* "/sysroot/$p"/..?*; do
+        [ ! -e "$item" ] && [ ! -L "$item" ] || exit 1
+    done
+done
+for p in .exitrd boot rom overlay dev proc sys tmp; do
+    [ -d "/sysroot/$p" ] && [ ! -L "/sysroot/$p" ] || exit 1
+done
+echo EXITRD_STATIC_ANCHORS_READY
 # Native init may reopen the live console before coldplug creates its /dev.
 # Keep the early management console separate and retain any valid live node.
 stage=live-console
 [ ! -L /sysroot/dev/console ]
-if [ ! -c /sysroot/dev/console ]; then
-    [ ! -e /sysroot/dev/console ]
-    "$bb" mknod /sysroot/dev/console c 5 1
-    "$bb" chmod 0600 /sysroot/dev/console
-fi
+[ -c /sysroot/dev/console ] || exit 1
 [ "$("$bb" stat -L -c '%t:%T' /sysroot/dev/console)" = 5:1 ]
 echo EXITRD_LIVE_CONSOLE_READY
 stage=prepare-handoff
 printf '%s\n' "$bootid $bootmm $romid $loop0mm $upperid $loop1mm $rootid $rootmm" > /exitrd/storage.state
-# Only the first installation writes the wrapper and entry. A validated
-# repeat boot leaves all three persistent handoff objects unchanged.
-if [ "$handoff_mode" = install ]; then
-    "$bb" cp "$support/mount_root" "$handoff_temp"
-    "$bb" chmod 0755 "$handoff_temp"
-    "$bb" mv -f "$handoff_temp" "$handoff_wrapper"
-    "$bb" ln -s "$handoff_target" "$handoff_entry"
-fi
-echo "EXITRD_HANDOFF_READY mode=$handoff_mode"
+# Persistent wrapper follows original layout's atomic install concept.
+# No experimental preinit or automatic shutdown hooks in this package.
+[ -d /sysroot/sbin ] && [ ! -L /sysroot/sbin ]
+[ -f /sysroot/sbin/mount_root ] && [ ! -L /sysroot/sbin/mount_root ]
+# Use the existing native file as the mount target; no upper copy.
+"$bb" mount -o bind "$support/mount_root" /sysroot/sbin/mount_root
+[ "$("$bb" stat -L -c '%d:%i' "$support/mount_root")" = "$("$bb" stat -L -c '%d:%i' /sysroot/sbin/mount_root)" ] || exit 1
+echo EXITRD_WRAPPER_BIND_READY
+# No persistent administrator entry; use the direct RAM path.
+[ ! -e /sysroot/sbin/exitrd ] && [ ! -L /sysroot/sbin/exitrd ] || exit 1
 stage=residency
 count=0
 while IFS= read -r p; do

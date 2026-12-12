@@ -1,9 +1,9 @@
-name: Build ExitRD Layout Candidate F05.03-04
+name: Build ExitRD Layout Candidate F05.09
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [research/exitrd-nonpersistent]
     paths:
       - '.github/workflows/build-exitrd-layout.yml'
       - 'layouts/single-fat-loop-exitrd/**'
@@ -28,47 +28,48 @@ jobs:
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           sudo -n apt-get "${apt_sources[@]}" update 2>&1 | tee "$RUNNER_TEMP/layout-input/apt-update.log"
           sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi python3 2>&1 | tee "$RUNNER_TEMP/layout-input/apt-install.log"
-      - name: Retrieve frozen PogoWrt rootfs
+      - name: Retrieve exact qualified P03 inputs and reference payload
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/layout-input"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48826882184" > "$out/rootfs-run.json"
-          jq -e '.conclusion=="success" and .head_sha=="6cb642edc9c16acf5101f0d5a451b0a323481a85"' "$out/rootfs-run.json"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16545636077" > "$out/rootfs-artifact.json"
-          jq -e '.digest=="sha256:1e8a419c99cf00280cffdeefb0fe13170f11487daa4a7d74ef57522fe4f24bfd"' "$out/rootfs-artifact.json"
-          gh run download 48826882184 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-rootfs-48826882184-1 --dir "$out/rootfs-download"
-          printf '%s  %s\n' aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629 \
-            "$out/rootfs-download/pogowrt/pogowrt-root-aligned.squashfs" | sha256sum -c -
-      - name: Retrieve exact F02b runtime bundle
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/layout-input"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48868645697" > "$out/runtime-run.json"
-          jq -e '.conclusion=="success" and .head_sha=="a00b6ef133676f8945bdddd60194131745aae433"' "$out/runtime-run.json"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16566780985" > "$out/runtime-artifact.json"
-          gh run download 48868645697 --repo "$GITHUB_REPOSITORY" --name exitrd-runtime-f02b-48868645697-1 --dir "$out/runtime-download"
-          printf '%s  %s\n' e8191fb45cefd0caa2309e6b748d91c48908dd4fa012383c412a026582f48c0a \
-            "$out/runtime-download/runtime.tar.gz" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16590609912" > "$out/p03-artifact.json"
+          jq -e '.digest=="sha256:9911818b4a30a18dcb291872e39f04dd92f30ce59c6e8eb85781ad8bb201b27d" and .expired==false' "$out/p03-artifact.json"
+          gh run download 48915114126 --repo "$GITHUB_REPOSITORY" --name exitrd-f05-static-anchor-candidate --dir "$out/p03"
+          (cd "$out/p03"; sha256sum -c ALL-SHA256SUMS
+            printf '%s  %s\n' \
+              4851770a17246d2336e2e4c62de232404a0e6d8c39375041b6649fe177521f5d pogowrt-root-aligned.squashfs \
+              77c7a1ece2a7626b6ba68172da6db1cdc54c46603d01aff37a4f9e194a779c34 runtime.tar.gz \
+              3f8ab5a05a6e7f68762242ef805b279c5b59ddb2b5070c5b7387021c983af985 boot/init \
+              c58ec6c81472aef88cb879005ca8cca66cdf2679e9c458597e7f82facfc9607d boot/exitrd-bootstrap.tar.gz | sha256sum -c -)
       - name: Build independent layout
         id: build
         run: |
           set -euo pipefail
           in="$RUNNER_TEMP/layout-input"
-          bash layouts/single-fat-loop-exitrd/build-layout.sh "$in/rootfs-download/pogowrt/pogowrt-root-aligned.squashfs" "$in/runtime-download/runtime.tar.gz" "$RUNNER_TEMP/layout-build" 2>&1 | tee "$in/build.log"
+          bash layouts/single-fat-loop-exitrd/build-layout.sh "$in/p03/pogowrt-root-aligned.squashfs" "$in/p03/runtime.tar.gz" "$RUNNER_TEMP/layout-build" 2>&1 | tee "$in/build.log"
       - name: Observe actual delivery
         if: steps.build.outcome == 'success'
         run: |
           set -euo pipefail
           bash layouts/single-fat-loop-exitrd/report-layout.sh "$RUNNER_TEMP/layout-build" 2>&1 | tee "$RUNNER_TEMP/layout-input/report.log"
+      - name: Require byte-identical qualified FAT payload
+        id: equivalent
+        run: |
+          set -euo pipefail
+          in="$RUNNER_TEMP/layout-input"
+          out="$RUNNER_TEMP/layout-build"
+          for file in boot/init boot/exitrd-bootstrap.tar.gz; do
+            cmp "$in/p03/$file" "$out/delivery/$file"
+            sha256sum "$out/delivery/$file"
+          done | tee "$in/equivalence.log"
+          echo F05_09_EXACT_PAYLOAD_GATE=PASS | tee -a "$in/equivalence.log"
       - name: Upload candidate delivery
-        if: always() && steps.build.outcome == 'success'
+        if: steps.equivalent.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: exitrd-layout-candidate-f05
+          name: exitrd-layout-candidate-f05-09
           path: ${{ runner.temp }}/layout-build/delivery/
           if-no-files-found: error
           retention-days: 30
