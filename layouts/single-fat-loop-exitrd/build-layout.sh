@@ -7,13 +7,24 @@ image=$(realpath "$1")
 runtime=$(realpath "$2")
 mkdir "$3"
 out=$(realpath "$3")
-printf '%s  %s\n' 4851770a17246d2336e2e4c62de232404a0e6d8c39375041b6649fe177521f5d "$image" \
- 77c7a1ece2a7626b6ba68172da6db1cdc54c46603d01aff37a4f9e194a779c34 "$runtime" | sha256sum -c -
+printf '%s  %s\n' 322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a "$image" \
+ bb1d439e2166cc81c253f733074c3e89b0711d581877319cff32994e3a08c2d2 "$runtime" | sha256sum -c -
 mkdir -p "$out/work/runtime" "$out/work/package/support" "$out/delivery/boot" "$out/evidence"
 work="$out/work"
 p="$work/package/support"
 tar -xzf "$runtime" -C "$work/runtime"
-printf '%s  %s\n' dd33c3f3b297406152d819968b6aa1700932414be968cb7cdb6efbcb30d6d32e "$work/runtime/manifest.json" | sha256sum -c -
+# The complete runtime archive is already pinned above. Verify its manifest's
+# source binding directly, rather than duplicate a digest of its member.
+python3 - "$image" "$work/runtime/manifest.json" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+image, manifest = map(Path, sys.argv[1:])
+with image.open("rb") as f:
+    source = {"sha256": hashlib.file_digest(f, "sha256").hexdigest(),
+              "bytes": image.stat().st_size}
+if json.loads(manifest.read_text())["source"] != source:
+    raise SystemExit("runtime source identity mismatch")
+PY
 cp "$runtime" "$work/package/runtime.tar.gz"
 install -m 0755 "$here/stage2-layout.sh" "$work/package/stage2"
 cc=arm-linux-gnueabi-gcc
@@ -23,7 +34,7 @@ flags=(-march=armv5te -mfloat-abi=soft -Os -Wall -Wextra -Werror -static)
 "$cc" "${flags[@]}" "$here/transaction.c" -o "$p/exit-transaction"
 "$cc" "${flags[@]}" "$here/request.c" -o "$p/exitrd"
 python3 "$here/make-verify-plan.py" "$work/runtime/manifest.json" > "$p/verify-plan.tsv"
-printf '%s  %s\n' 4851770a17246d2336e2e4c62de232404a0e6d8c39375041b6649fe177521f5d pogowrt.squashfs > "$p/rootfs.sha256"
+printf '%s  %s\n' 322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a pogowrt.squashfs > "$p/rootfs.sha256"
 install -m 0755 "$here/mount_root.sh" "$p/mount_root"
 install -m 0755 "$here/list-services" "$p/list-services"
 install -m 0644 "$here/service-keys.uc" "$p/service-keys.uc"
@@ -39,13 +50,13 @@ sh -n "$out/delivery/boot/init"
 (cd "$out/delivery"; sha256sum boot/init boot/exitrd-bootstrap.tar.gz > SHA256SUMS)
 cat "$out/delivery/SHA256SUMS"
 cat > "$out/delivery/README.txt" <<'EOF'
-F05.09 nonpersistent engineering candidate. NOT FOR PHYSICAL DEPLOYMENT.
-Requires exact frozen pogowrt.squashfs (SHA256 4851770a17246d2336e2e4c62de232404a0e6d8c39375041b6649fe177521f5d).
+F05.10 retained-FAT engineering candidate. NOT FOR PHYSICAL DEPLOYMENT.
+Requires exact frozen pogowrt.squashfs (SHA256 322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a).
 EXT4 overlay image is provisioned separately. No formatting or overlay image shipped.
 Only boot/init and boot/exitrd-bootstrap.tar.gz are FAT payload.
 Controller and requester retain disposable QEMU lab guard. Physical sd-init, drivers,
 device nodes, watchdog, arbitrary live-root admission and old-upper migration not qualified.
-Requires immutable /.exitrd and /boot directories in the frozen SquashFS.
+Requires immutable /.exitrd directory in the frozen SquashFS.
 No automatic startup-triggered exit. Administrator request /.exitrd/exitrd/support/exitrd reboot is a handoff,
 not success acknowledgement. Exit all live sessions; residual tasks block transaction.
 Native reboot bypass is not prevented. This is NOT a production shutdown replacement.

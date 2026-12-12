@@ -53,14 +53,14 @@ def main():
     for label, errors in (("plain", ae), ("exitrd", be)):
         report.add(f"Unavailable paths: {label}", "Record inaccessible paths and reasons",
                    errors, "Some paths could not be inspected" if errors else None)
-    report.add("Added paths", ["/.exitrd", "/boot"], sorted(b.keys()-a.keys()))
+    report.add("Added paths", ["/.exitrd"], sorted(b.keys()-a.keys()))
     report.add("Removed paths", [], sorted(a.keys()-b.keys()))
     for label, tree in (("plain", a), ("exitrd", b)):
         for name in ("/.exitrd", "/boot", "/dev/console"):
             requirement = ({"type": "d", "mode": "0755", "uid": 0, "gid": 0, "children": []}
-                           if name != "/dev/console" and label == "exitrd" else
+                           if name == "/.exitrd" and label == "exitrd" else
                            {"type": "c", "device": [5, 1]} if name == "/dev/console"
-                           else "No Layout-injected directory in plain build")
+                           else "No Layout-injected directory")
             report.add(f"{label}: {name}", requirement, tree.get(name),
                        "Path not observed; see inventory" if name not in tree else None)
     changed, times, children = {}, {}, {}
@@ -74,7 +74,7 @@ def main():
             changed[name] = {"plain": left, "exitrd": right}
     report.add("Existing path content/metadata differences", {}, changed)
     report.add("Existing path mtime differences", "Record build timestamps separately", times)
-    report.add("Existing directory child-list differences", "Expected root gains two directories", children)
+    report.add("Existing directory child-list differences", "Expected root gains only /.exitrd", children)
     report.add("Hardlink groups", al, bl)
     report.emit()
 

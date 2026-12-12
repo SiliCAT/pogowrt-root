@@ -97,23 +97,6 @@ jobs:
             "$GITHUB_WORKSPACE/work/downloads/pogov4-imagebuilder-${SOURCE_RUN_ID}-${SOURCE_RUN_ATTEMPT}.tar.zst" \
             -C "$GITHUB_WORKSPACE/work/imagebuilder" --strip-components=1
 
-      - name: Record native ImageBuilder preparation and image targets
-        if: inputs.layout == 'single-fat-loop-exitrd'
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$GITHUB_WORKSPACE/evidence"
-          mkdir -p "$out"
-          for file in include/rootfs.mk Makefile; do
-            source="$GITHUB_WORKSPACE/work/imagebuilder/$file"
-            if [[ -r "$source" ]]; then
-              cp "$source" "$out/ib-$(basename "$file")"
-              sha256sum "$source"
-              grep -nE 'prepare_rootfs|build_image|/boot' "$source" || :
-            else
-              printf '无法读取：%s\n' "$source"
-            fi
-          done
       - name: Assemble selected rootfs
         id: assemble
         shell: bash

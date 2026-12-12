@@ -1,4 +1,4 @@
-name: Build ExitRD Layout Candidate F05.09
+name: Build ExitRD Layout Candidate F05.10
 
 on:
   workflow_dispatch:
@@ -28,27 +28,34 @@ jobs:
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           sudo -n apt-get "${apt_sources[@]}" update 2>&1 | tee "$RUNNER_TEMP/layout-input/apt-update.log"
           sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi python3 2>&1 | tee "$RUNNER_TEMP/layout-input/apt-install.log"
-      - name: Retrieve exact qualified P03 inputs and reference payload
+      - name: Retrieve exact qualified F05.10 inputs and reference payload
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/layout-input"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16590609912" > "$out/p03-artifact.json"
-          jq -e '.digest=="sha256:9911818b4a30a18dcb291872e39f04dd92f30ce59c6e8eb85781ad8bb201b27d" and .expired==false' "$out/p03-artifact.json"
-          gh run download 48915114126 --repo "$GITHUB_REPOSITORY" --name exitrd-f05-static-anchor-candidate --dir "$out/p03"
-          (cd "$out/p03"; sha256sum -c ALL-SHA256SUMS
+          check() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" > "$out/$1.json"
+            jq -e --arg digest "$2" '.digest==$digest and .expired==false' "$out/$1.json"
+          }
+          check 16601085109 sha256:237dbf010abe47830e2c0198e9d972e826e2e5b1fc461663018cb5c1cbdd50ed
+          gh run download 48936200282 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-single-fat-loop-exitrd-rootfs-48936200282-1 --dir "$out/rootfs"
+          check 16600594830 sha256:d505c913fa6587ac35ae9909a99765ee5b7fa5ec990962f4f6d280aa8d0f203a
+          gh run download 48937676885 --repo "$GITHUB_REPOSITORY" --name exitrd-f05-fat-retained-candidate --dir "$out/reference"
+          (cd "$out/reference"; sha256sum -c SHA256SUMS
             printf '%s  %s\n' \
-              4851770a17246d2336e2e4c62de232404a0e6d8c39375041b6649fe177521f5d pogowrt-root-aligned.squashfs \
-              77c7a1ece2a7626b6ba68172da6db1cdc54c46603d01aff37a4f9e194a779c34 runtime.tar.gz \
-              3f8ab5a05a6e7f68762242ef805b279c5b59ddb2b5070c5b7387021c983af985 boot/init \
-              c58ec6c81472aef88cb879005ca8cca66cdf2679e9c458597e7f82facfc9607d boot/exitrd-bootstrap.tar.gz | sha256sum -c -)
+              a5896e3b9d5010fc63c4eaea857df50ab23a765b8eb3c9cff1cf045a048951d6 boot/init \
+              c54adb63bab42ea239a1468b5aa30350ee09d25cdde6b456931acc2a8b1781b2 boot/exitrd-bootstrap.tar.gz | sha256sum -c -)
+          tar -xOf "$out/reference/boot/exitrd-bootstrap.tar.gz" runtime.tar.gz > "$out/runtime.tar.gz"
+          printf '%s  %s\n' \
+            322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a "$out/rootfs/pogowrt/pogowrt-root-aligned.squashfs" \
+            bb1d439e2166cc81c253f733074c3e89b0711d581877319cff32994e3a08c2d2 "$out/runtime.tar.gz" | sha256sum -c -
       - name: Build independent layout
         id: build
         run: |
           set -euo pipefail
           in="$RUNNER_TEMP/layout-input"
-          bash layouts/single-fat-loop-exitrd/build-layout.sh "$in/p03/pogowrt-root-aligned.squashfs" "$in/p03/runtime.tar.gz" "$RUNNER_TEMP/layout-build" 2>&1 | tee "$in/build.log"
+          bash layouts/single-fat-loop-exitrd/build-layout.sh "$in/rootfs/pogowrt/pogowrt-root-aligned.squashfs" "$in/runtime.tar.gz" "$RUNNER_TEMP/layout-build" 2>&1 | tee "$in/build.log"
       - name: Observe actual delivery
         if: steps.build.outcome == 'success'
         run: |
@@ -61,15 +68,15 @@ jobs:
           in="$RUNNER_TEMP/layout-input"
           out="$RUNNER_TEMP/layout-build"
           for file in boot/init boot/exitrd-bootstrap.tar.gz; do
-            cmp "$in/p03/$file" "$out/delivery/$file"
+            cmp "$in/reference/$file" "$out/delivery/$file"
             sha256sum "$out/delivery/$file"
           done | tee "$in/equivalence.log"
-          echo F05_09_EXACT_PAYLOAD_GATE=PASS | tee -a "$in/equivalence.log"
+          echo F05_10_EXACT_PAYLOAD_GATE=PASS | tee -a "$in/equivalence.log"
       - name: Upload candidate delivery
         if: steps.equivalent.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: exitrd-layout-candidate-f05-09
+          name: exitrd-layout-candidate-f05-10
           path: ${{ runner.temp }}/layout-build/delivery/
           if-no-files-found: error
           retention-days: 30

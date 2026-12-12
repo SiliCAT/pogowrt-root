@@ -54,3 +54,7 @@ OpenWrt v25.12.0 上游 `include/rootfs.mk` 的 `prepare_rootfs` 在复制 FILES
 保持原 FILES 增量与正常 ImageBuilder 构建流程；仅 ExitRD 组合在 Host 向新解包的 ImageBuilder 工作目录复制一份 Layout 专属的外部 Makefile（`imagebuilder.mk`），通过 GNU Make 的原生 MAKEFILES 加载机制，为顶层 `build_image` 添加一个前置目标。在原生 prepare_rootfs 清理完成后、镜像生成前重新提供 /boot 空目录；如果设置了 SOURCE_DATE_EPOCH，则沿用其时间戳。普通构建不加载此文件。不改 OpenWrt 或 ImageBuilder 原始 Makefile、不关闭原生清理规则、不新增 Guest 状态、不后置重打包。现阶段是待实测的 Host 集成候选；若实际 ImageBuilder 存在进一步清理或目标不兼容，保留真实观察，不自动切换其他机制。
 
 同步修正证据上传路径，使其与生成文件名称使用同一 BUILD_LABEL。增加递归 make 测试夹具，确认原生清理先于静态目录补入，并确认普通分支行为不变。重新运行相同 A/B 对照；全部观察项目与前一轮一致，保留原始失败差异。报告仍然不输出固件合格判定。既有冻结运行产物与 main 不变。
+
+## 六、F05.10 研究结论与最终收敛
+
+第二轮 Run48936938430 的普通组成功，ExitRD 组在原生 prereq-build 失败，未完成打包观察；不再尝试完善该扩展。F05.10 已证明 FAT 始终保留于 Management Root 可完成五次正常周期及晚期回滚，不需要业务根 /boot。详细见 [FAT 承载介质内聚化](fat-management-root-retention.md)。现行 Layout 静态增量仅为 /.exitrd（0755 空目录）；删除 imagebuilder.mk 与 MAKEFILES 机制，保留原生 ImageBuilder 流程和证据命名修正。重新开展普通/ExitRD 对照，观察新增路径预期仅 /.exitrd、/boot 不注入、原有文件树不变。第一轮普通与 ExitRD 镜像已经得到字节摘要，本次观察后再决定是否能复用严格匹配的 Runtime/交付绑定。观察报告不自动作实机验收结论。

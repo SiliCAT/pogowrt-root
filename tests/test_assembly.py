@@ -28,8 +28,6 @@ class AssemblyTest(unittest.TestCase):
         self.write("project/images/luci/packages.list", "luci\nflock\n")
         self.write("project/images/luci/disabled-services.list", "# defaults\n")
         self.openssl_config = self.write("project/configs/imagebuilder/openssl.cnf", "# Host signing configuration fixture\n[req]\ndistinguished_name=req_dn\n[req_dn]\n")
-        extension = "layouts/single-fat-loop-exitrd/imagebuilder.mk"
-        self.write("project/" + extension, (PROJECT / extension).read_bytes())
 
     def write(self, relative, content):
         path = self.workspace / relative
@@ -114,11 +112,11 @@ image:
                     self.assertEqual(context["layout"], layout)
                     self.assertEqual(context["packages"], image_packages(self.project, image))
                     self.assertEqual(context["layout_directories"],
-                                     [] if layout == "none" else ["/.exitrd", "/boot"])
+                                     [] if layout == "none" else ["/.exitrd"])
                     for name in (".exitrd", "boot"):
                         target = overlay / name
                         self.assertFalse((self.project / "images" / image / "files" / name).exists())
-                        if layout == "none":
+                        if layout == "none" or name == "boot":
                             self.assertFalse(target.exists())
                         else:
                             self.assertTrue(target.is_dir())
@@ -127,7 +125,7 @@ image:
                             self.assertEqual(list(target.iterdir()), [])
                     self.assertTrue((builder / "invoked").exists())
 
-    def test_layout_make_extension_runs_after_native_cleanup(self):
+    def test_layout_uses_native_make_without_extension(self):
         self.write("project/images/luci/files/.gitkeep", "")
         for layout in ("none", "single-fat-loop-exitrd"):
             with self.subTest(layout=layout):
@@ -135,18 +133,7 @@ image:
                 builder = root / "work/imagebuilder"
                 builder.mkdir(parents=True)
                 makefile = builder / "Makefile"
-                makefile.write_text("""TARGET_DIR := $(CURDIR)/root
-export SOURCE_DATE_EPOCH := 1772496855
-image:
-	mkdir -p "$(TARGET_DIR)"
-	cp -a "$(FILES)/." "$(TARGET_DIR)/"
-	$(MAKE) prepare_rootfs
-	$(MAKE) build_image
-prepare_rootfs:
-	rm -rf "$(TARGET_DIR)/boot"
-build_image:
-	@touch invoked
-""")
+                makefile.write_text("image:\n\t@test ! -e .pogowrt-layout.mk\n\t@touch invoked\n")
                 before = makefile.read_bytes()
                 result = self.script("build-rootfs.py", "--project", self.project,
                                      "--workspace", root, "--image", "luci",
@@ -154,26 +141,17 @@ build_image:
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertTrue((builder / "invoked").exists())
                 self.assertEqual(makefile.read_bytes(), before)
-                for name in (".exitrd", "boot"):
-                    target = builder / "root" / name
-                    self.assertEqual(target.exists(), layout != "none")
-                    if layout != "none":
-                        self.assertTrue(target.is_dir())
-                        self.assertEqual(target.stat().st_mode & 0o777, 0o755)
-                        self.assertEqual(list(target.iterdir()), [])
-                self.assertEqual((builder / ".pogowrt-layout.mk").exists(), layout != "none")
-                if layout != "none":
-                    self.assertEqual((builder / "root/boot").stat().st_mtime, 1772496855)
+                self.assertFalse((builder / ".pogowrt-layout.mk").exists())
 
     def test_layout_increment_does_not_replace_recipe_path(self):
-        self.write("project/images/luci/files/boot", "recipe-owned file")
+        self.write("project/images/luci/files/.exitrd", "recipe-owned file")
         self.write("work/imagebuilder/Makefile", "image:\n\t@touch invoked\n")
         result = self.script("build-rootfs.py", "--project", self.project,
                              "--workspace", self.workspace, "--image", "luci",
                              "--layout", "single-fat-loop-exitrd")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FileExistsError", result.stderr)
-        self.assertEqual((self.workspace / "work/luci-files/boot").read_text(), "recipe-owned file")
+        self.assertEqual((self.workspace / "work/luci-files/.exitrd").read_text(), "recipe-owned file")
         self.assertFalse((self.workspace / "work/imagebuilder/invoked").exists())
 
     def test_assembly_failure_retains_inputs_and_exposes_make_error(self):

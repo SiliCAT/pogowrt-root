@@ -234,7 +234,7 @@ static int controlled(void){
     }
     set_phase("COMMIT_PRE_PIVOT");
     if(move_one("/tmp","/.exitrd/tmp",0)||move_one("/sys","/.exitrd/live-sys",0)||
-       move_one("/boot","/.exitrd/storage/boot",0)||move_one("/rom","/.exitrd/storage/rom",0)||
+       move_one("/rom","/.exitrd/storage/rom",0)||
        move_one("/overlay","/.exitrd/storage/upper",0)) {free(before);return blocked("mount move");}
     /* Keep live /proc until last; retained proc under management root stays accessible. */
     {

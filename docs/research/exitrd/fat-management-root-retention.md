@@ -50,3 +50,11 @@
 沿用已验收的中断介质观察方案：Host 结束 QEMU 后保留原始 FAT、原始 EXT4 摘要及检查结果，只对独立 EXT4 副本执行 journal_only，检查 clean、无 needs_recovery、六个接口不存在，原始摘要不变。该实验不宣称正常关机、全服务恢复或异常断电恢复。验收标记 F05_10_RETAINED_FAT_ROLLBACK_IDENTITY=1、F05_10_ROLLBACK_GATE=EXPECTED_BLOCK、F05_NEGATIVE_REPLAYED_OBSERVATION_GATE=PASS。原 F05.08.06 历史工作流不改；main、正式运行源码、构建体系均暂不改。通过后再收敛正式源码及单锚点构建，取消 /boot 特殊注入。物理、用户自定义 /boot 依赖及其他故障仍待独立准入。
 
 独立回滚工具置于 exitrd-f05-fat-retained-rollback/，避免触发第一轮构建工作流；冻结候选不重建。
+
+## F05.10.03 实测收尾（2026-12-12）
+
+源码 f949086174e1d5a2d7464aaa4ab51d398eaa9cfa，[Run 48939332667](https://github.com/SiliCAT/pogowrt-root/actions/runs/48939332667)，Job150520198914 全步骤成功。证据 Artifact16601886025，145319 字节，SHA256 bd1cf300c669b6393cf4a422b89363978c7922bdc2ff938e79555cd3b4577f8b。实际日志已审核，ZIP 摘要为 GitHub 元数据，未独立复算。/proc MS_MOVE EINVAL22，16 次已完成迁移全部逆序回滚 RC0，wrapper 首先恢复；原根24/1、M19/24、FAT18/19 dev8:0、wrapper25/24、rom20/24、upper21/24、proc36/24，及其他已迁移对象身份全同。F05_10_RETAINED_FAT_ROLLBACK_IDENTITY=1、F05_10_ROLLBACK_GATE=EXPECTED_BLOCK；维护状态 COMMIT_PRE_PIVOT pivoted0 native_request=not_sent，查询及持续存活成功，Host stop1 非正常退出。原 FAT fsck1、EXT4 fsck0 但 needs_recovery，原 EXT4 SHA256 518e2532eadf5b373695f02e010f5b9b25d145cab4bbff0907ea73be7e89cadd。三项固件 cmp0；独立副本 journal_only RC0，后续只读 fsck0、clean 无 needs_recovery、六接口及第二 Marker 均不存在；原始两镜像摘要两次检查不变，F05_NEGATIVE_REPLAYED_OBSERVATION_GATE=PASS。五次正常周期加一个晚期负对照完成，研究范围内正式收尾，不宣称全面回滚或断电恢复。
+
+## F05.10.04 / F05.09.03 工程收敛
+
+直接落实已实测的四处运行源码替换；最终 release_layout 不改。正式 build-layout 固定新镜像及完整 Runtime 摘要（从已验收包提取），manifest 直接校验 source 对应镜像，避免重复固定成员摘要；直接构建必须与冻结两 FAT 文件逐字节一致。Host FILES 仅增加 /.exitrd，移除 imagebuilder.mk、MAKEFILES 特殊注入及相关观察步骤；同步更新夹具与实际打包观察要求，保留证据命名修正。重新运行原普通/ExitRD A/B 组合构建，报告保持观察性，人工比较 SHA 与冻结镜像。历史 F05.10 探针改手动触发并固定首次成功源码，避免对正式新版重复转换。其他历史工作流未全面复验。此次不泛化 build-layout 的输入契约，若新镜像不同须先分析差异；若相同可直接使用已绑定的 Runtime。正式产物仍需独立验收，main 不变；物理 Watchdog、任意 upper、旧介质及用户 /boot 依赖均不在本次范围。

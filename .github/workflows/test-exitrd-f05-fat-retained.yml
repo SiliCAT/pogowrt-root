@@ -1,11 +1,7 @@
 name: ARMv5 ExitRD F05.10 Retained FAT Probe
 on:
   workflow_dispatch:
-  push:
-    branches: [research/exitrd-nonpersistent]
-    paths:
-      - '.github/workflows/test-exitrd-f05-fat-retained.yml'
-      - 'research/armv5-lab/exitrd-f05-fat-retained/**'
+  # Historical isolated source transform; deliberate manual runs only.
 permissions:
   contents: read
   actions: read
@@ -22,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: 8f8c2697a9142e08b088d6277086c80b3c2c6cba
           persist-credentials: false
       - name: Prepare isolated tools
         run: |

@@ -21,7 +21,7 @@ static void load_layout(void){
     FILE *f=fopen("/.exitrd/exitrd/storage.state","r");need(f!=NULL,"storage.state");
     int n=fscanf(f,"%d %u:%u %d %u:%u %d %u:%u %d %u:%u",&layout.boot,&layout.bma,&layout.bmi,&layout.rom,&layout.rma,&layout.rmi,&layout.upper,&layout.uma,&layout.umi,&layout.live,&layout.lma,&layout.lmi);
     fclose(f);need(n==12&&layout.boot>0&&layout.rom>0&&layout.upper>0&&layout.live>0,"storage.state format");
-    require_mount("/boot",layout.boot,layout.bma,layout.bmi,"vfat","rw");
+    require_mount("/.exitrd/storage/boot",layout.boot,layout.bma,layout.bmi,"vfat","rw");
     require_mount("/rom",layout.rom,layout.rma,layout.rmi,"squashfs","ro");
     require_mount("/overlay",layout.upper,layout.uma,layout.umi,"ext4","rw");
     require_mount("/",layout.live,layout.lma,layout.lmi,"overlay","rw");

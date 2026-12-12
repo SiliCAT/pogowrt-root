@@ -112,14 +112,14 @@ observe "$support/verify-live" /sysroot / "$support/verify-plan.tsv"
 stage=prepare-handoff
 # Immutable RootFS mountpoint contract: no generated persistent interfaces.
 # Reject upper conflicts; never create, delete or migrate historical objects.
-for p in .exitrd boot; do
+for p in .exitrd; do
     [ -d "/storage/rom/$p" ] && [ ! -L "/storage/rom/$p" ] || exit 1
     [ ! -e "/storage/upper/p1-root/upper/$p" ] && [ ! -L "/storage/upper/p1-root/upper/$p" ] || exit 1
     for item in "/sysroot/$p"/* "/sysroot/$p"/.[!.]* "/sysroot/$p"/..?*; do
         [ ! -e "$item" ] && [ ! -L "$item" ] || exit 1
     done
 done
-for p in .exitrd boot rom overlay dev proc sys tmp; do
+for p in .exitrd rom overlay dev proc sys tmp; do
     [ -d "/sysroot/$p" ] && [ ! -L "/sysroot/$p" ] || exit 1
 done
 echo EXITRD_STATIC_ANCHORS_READY
@@ -155,10 +155,9 @@ done < /exitrd/residency.list
 [ "$count" -gt 0 ]
 echo "EXITRD_RESIDENCY_COUNT=$count"
 stage=move
-"$bb" mount -o move /storage/boot /sysroot/boot
 "$bb" mount -o move /storage/rom /sysroot/rom
 "$bb" mount -o move /storage/upper /sysroot/overlay
-mount_state /sysroot/boot "$bootid" "$bootmm" vfat rw
+mount_state /storage/boot "$bootid" "$bootmm" vfat rw
 mount_state /sysroot/rom "$romid" "$loop0mm" squashfs ro
 mount_state /sysroot/overlay "$upperid" "$loop1mm" ext4 rw
 stage=pivot

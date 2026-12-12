@@ -5,7 +5,7 @@ IMAGE_NAMES = ("pogowrt", "luci")
 # Host-side static structure, independent of software recipes.
 LAYOUT_ROOTFS_DIRS = {
     "none": (),
-    "single-fat-loop-exitrd": (".exitrd", "boot"),
+    "single-fat-loop-exitrd": (".exitrd",),
 }
 
 
