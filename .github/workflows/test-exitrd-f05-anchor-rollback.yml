@@ -86,7 +86,7 @@ jobs:
             -drive "file=$out/lab-fat.img,if=scsi,format=raw,cache=writeback" \
             -append 'console=ttyAMA0,115200 rdinit=/init panic=1 exitrd.lab=1' -no-reboot 2>&1 | tee "$out/serial.log" || rc=$?
           exit "$rc"
-      - name: Observe interrupted medium without repair
+      - name: Preserve interrupted evidence and inspect journal-replayed copy
         if: always()
         run: |
           set -euo pipefail
@@ -99,8 +99,25 @@ jobs:
           cmp "$out/delivery/boot/init" "$out/boot-init.offline"
           cmp "$out/delivery/boot/exitrd-bootstrap.tar.gz" "$out/package.offline"
           cmp "$out/rootfs/pogowrt/pogowrt-root-aligned.squashfs" "$out/root.offline.squashfs"
-          bash research/armv5-lab/exitrd-f05-anchor-repeat/offline.sh "$out" 2>&1 | tee "$out/static-offline.log"
-          sha256sum "$out/lab-fat.img" > "$out/fat-after.sha256"
+          # Preserve the interrupted source; never replay its journal in place.
+          sha256sum "$out/lab-fat.img" "$out/overlay.offline.img" | tee "$out/interrupted-source.sha256"
+          mkdir "$out/journal-replayed"
+          cp "$out/overlay.offline.img" "$out/journal-replayed/overlay.offline.img"
+          copy="$out/journal-replayed/overlay.offline.img"
+          cmp "$out/overlay.offline.img" "$copy"
+          replay_rc=0
+          e2fsck -p -E journal_only "$copy" 2>&1 | tee "$out/journal-replay.log" || replay_rc=$?
+          echo "F05_JOURNAL_ONLY_RC=$replay_rc"
+          sha256sum -c "$out/interrupted-source.sha256"
+          test "$replay_rc" -eq 0 || test "$replay_rc" -eq 1
+          e2fsck -f -n "$copy" 2>&1 | tee "$out/replayed-fsck.log"
+          dumpe2fs -h "$copy" 2>&1 | tee "$out/replayed-superblock.log"
+          if grep -qw needs_recovery "$out/replayed-superblock.log"; then exit 1; fi
+          grep -Eq '^Filesystem state:[[:space:]]+clean$' "$out/replayed-superblock.log"
+          bash research/armv5-lab/exitrd-f05-anchor-repeat/offline.sh "$out/journal-replayed" 2>&1 | tee "$out/replayed-static-offline.log"
+          sha256sum -c "$out/interrupted-source.sha256"
+          sha256sum "$copy" > "$out/replayed-ext4.sha256"
+          echo F05_NEGATIVE_REPLAYED_OBSERVATION_GATE=PASS
       - name: Upload lifecycle evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -113,6 +130,8 @@ jobs:
             ${{ runner.temp }}/h02/*.sha256
             ${{ runner.temp }}/h02/marker.offline
             ${{ runner.temp }}/h02/marker.expected
+            ${{ runner.temp }}/h02/overlay.offline.img
+            ${{ runner.temp }}/h02/journal-replayed/overlay.offline.img
             ${{ runner.temp }}/h02/early/manifest.json
             ${{ runner.temp }}/h02/early/files.sha256
           if-no-files-found: error
