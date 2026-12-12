@@ -12,35 +12,63 @@ data=bytearray()
 state=0
 timed_out=False
 cycle=os.environ["CYCLE"]
+# Each complete ash command must fit well below the observed truncation.
+# Advance only on a real, standalone output marker, not terminal echo.
+steps=[]
+def checked(label, condition, suffix):
+    command=(
+        f"if {condition}; then printf '%s%s\\n' F05_ {suffix}; "
+        "else printf '%s%s\\n' F05_ ADMIN_FAILED; fi"
+    )
+    steps.append((label,command,("F05_"+suffix).encode()))
+checked("native-ready",
+        "i=0; while ! logread | grep -q 'procd: - init complete -'; do "
+        "i=$((i+1)); [ \"$i\" -lt 120 ] || break; sleep 1; done; "
+        "logread | grep -q 'procd: - init complete -'",
+        "NATIVE_INIT_READY")
 if cycle=="1":
-    marker_cmd=(
-        "[ ! -e /exitrd-native-marker ] && [ ! -L /exitrd-native-marker ] && "
-        "printf '%s\\n' 'ExitRD F05.06 native marker' > /exitrd-native-marker && "
-        "printf '%s%s\\n' F05_ FIRST_MARKER_WRITTEN && "
-    )
+    checked("first-marker-write",
+            "[ ! -e /exitrd-native-marker ] && [ ! -L /exitrd-native-marker ] && "
+            "printf '%s\\n' 'ExitRD F05.06 native marker' > /exitrd-native-marker",
+            "FIRST_MARKER_WRITTEN")
 elif cycle=="2":
-    marker_cmd=(
-        "[ \"$(cat /exitrd-native-marker)\" = 'ExitRD F05.06 native marker' ] && "
-        "cmp /exitrd-native-marker /overlay/p1-root/upper/exitrd-native-marker && "
-        "printf '%s%s\\n' F05_ PRIOR_MARKER_READ && "
-        "[ ! -e /exitrd-repeat-marker ] && [ ! -L /exitrd-repeat-marker ] && "
-        "printf '%s\\n' 'ExitRD F05.08 second cycle' > /exitrd-repeat-marker && "
-        "cmp /exitrd-repeat-marker /overlay/p1-root/upper/exitrd-repeat-marker && "
-        "printf '%s%s\\n' F05_ SECOND_MARKER_WRITTEN && "
-    )
+    checked("prior-marker-read",
+            "[ \"$(cat /exitrd-native-marker)\" = 'ExitRD F05.06 native marker' ] && "
+            "cmp /exitrd-native-marker /overlay/p1-root/upper/exitrd-native-marker",
+            "PRIOR_MARKER_READ")
+    checked("second-marker-write",
+            "[ ! -e /exitrd-repeat-marker ] && [ ! -L /exitrd-repeat-marker ] && "
+            "printf '%s\\n' 'ExitRD F05.08 second cycle' > /exitrd-repeat-marker",
+            "SECOND_MARKER_WRITTEN")
+    checked("second-marker-compare",
+            "cmp /exitrd-repeat-marker /overlay/p1-root/upper/exitrd-repeat-marker",
+            "SECOND_MARKER_VERIFIED")
 else:
     raise SystemExit("invalid cycle")
-# Split marker literals so a terminal echo cannot satisfy the marker gate.
-cmd=(
-    "i=0; while ! logread | grep -q 'procd: - init complete -'; do "
-    "i=$((i+1)); [ \"$i\" -lt 120 ] || break; sleep 1; done; "
-    "if logread | grep -q 'procd: - init complete -' && "
-    + marker_cmd +
-    "cmp /exitrd-native-marker /overlay/p1-root/upper/exitrd-native-marker && [ ! -e /sbin/exitrd ] && [ ! -L /sbin/exitrd ]; then "
-    "printf '%s%s\\n' F05_ ADMIN_READY; "
-    "if /.exitrd/exitrd/support/exitrd reboot; then printf '%s%s\\n' F05_ ADMIN_EXIT; exit; fi; fi; "
-    "printf '%s%s\\n' F05_ ADMIN_FAILED; exit"
-)
+checked("administrator-ready",
+        "cmp /exitrd-native-marker /overlay/p1-root/upper/exitrd-native-marker && "
+        "[ ! -e /sbin/exitrd ] && [ ! -L /sbin/exitrd ]",
+        "ADMIN_READY")
+steps.append(("reboot",
+    "if /.exitrd/exitrd/support/exitrd reboot; then printf '%s%s\\n' F05_ ADMIN_EXIT; exit; fi; "
+    "printf '%s%s\\n' F05_ ADMIN_FAILED; exit",b"F05_ADMIN_EXIT"))
+for label,command,marker in steps:
+    size=len(command.encode())
+    if not 0<size<=320 or "\n" in command or marker.decode() in command:
+        raise SystemExit(f"unsafe serial command {label}: {size} bytes")
+    print(f"HOST_F05_COMMAND {label} bytes={size}",flush=True)
+step=0
+offset=0
+def line_match(marker,start):
+    return re.search(rb"(?:^|[\r\n])"+re.escape(marker)+rb"[\r\n]",data[start:])
+def line_seen(marker,start):
+    return line_match(marker,start) is not None
+def acknowledged(marker,start,final):
+    match=line_match(marker,start)
+    if match is None:
+        return False
+    # Do not send the next command until ash has returned to its prompt.
+    return final or re.search(rb"root@[^\r\n#]+# *",data[start+match.end():]) is not None
 def consume(chunk):
     data.extend(chunk)
     sys.stdout.buffer.write(chunk)
@@ -60,8 +88,23 @@ try:
             send("activate",b"\n")
             state=1
         if state==1 and re.search(rb"root@[^\r\n#]+# *",data):
-            send("administrator",cmd.encode()+b"\n")
+            label,command,_=steps[0]
+            offset=len(data)
+            send(label,command.encode()+b"\n")
             state=2
+        if state==2:
+            if line_seen(b"F05_ADMIN_FAILED",offset):
+                print("HOST_F05_ADMIN_FAILED step="+steps[step][0],flush=True)
+                break
+            if acknowledged(steps[step][2],offset,step==len(steps)-1):
+                print("HOST_F05_ACK "+steps[step][0],flush=True)
+                step+=1
+                if step==len(steps):
+                    state=3
+                else:
+                    label,command,_=steps[step]
+                    offset=len(data)
+                    send(label,command.encode()+b"\n")
     else:
         timed_out=True
 finally:
@@ -72,7 +115,11 @@ finally:
         except subprocess.TimeoutExpired: p.kill();p.wait()
     consume(p.stdout.read())
     sel.close()
-print(f"HOST_F05_RESULT state={state} timeout={int(timed_out)} qemu_rc={p.returncode}",flush=True)
+if state==2 and step==len(steps)-1 and line_seen(steps[step][2],offset):
+    print("HOST_F05_ACK "+steps[step][0],flush=True)
+    step+=1
+    state=3
+print(f"HOST_F05_RESULT state={state} steps={step}/{len(steps)} timeout={int(timed_out)} qemu_rc={p.returncode}",flush=True)
 markers=[
     b"EXITRD_STAGE2_CRC32C_READY",b"EXITRD_T02_FORWARD_PIVOT",
     b"EXITRD_NATIVE_INIT_EXEC",b"procd: - init -",b"F05_ADMIN_READY",
@@ -89,11 +136,11 @@ if variant=="B":
     markers.insert(markers.index(b"EXITRD_REVERSE_PIVOT"),b"EXITRD_WRAPPER_MOVED")
 markers.insert(markers.index(b"EXITRD_WRAPPER_BIND_READY"),b"EXITRD_STATIC_ANCHORS_READY")
 idx=markers.index(b"F05_ADMIN_READY")
-markers[idx:idx]=([b"F05_FIRST_MARKER_WRITTEN"] if cycle=="1" else
-                 [b"F05_PRIOR_MARKER_READ",b"F05_SECOND_MARKER_WRITTEN"])
+markers[idx:idx]=([b"F05_NATIVE_INIT_READY",b"F05_FIRST_MARKER_WRITTEN"] if cycle=="1" else
+                 [b"F05_NATIVE_INIT_READY",b"F05_PRIOR_MARKER_READ",b"F05_SECOND_MARKER_WRITTEN",b"F05_SECOND_MARKER_VERIFIED"])
 pos=[data.find(x) for x in markers]
 # Request handoff and lock acquisition may race; require both independently.
-ok=(state==2 and not timed_out and p.returncode==0
+ok=(state==3 and step==len(steps) and not timed_out and p.returncode==0
     and all(i>=0 for i in pos) and all(a<b for a,b in zip(pos,pos[1:]))
     and b"F05_ADMIN_EXIT" in data and b"EXITRD_LOCK_ACQUIRED" in data
     and b"EXITRD_TASK_RESIDUAL=0" in data
