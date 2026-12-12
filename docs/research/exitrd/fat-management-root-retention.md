@@ -33,3 +33,20 @@
 不重建 ExitRD，不改运行源码，不重新打包 RootFS。新工作流固定实际已验收的交付16600594830、RootFS16601085109，并核验两个 FAT 文件及包内 Runtime SHA256。内建 A、模块化 B 各两次正常生命周期，每组用同一个 FAT，第一次退出与第二次启动间 SHA256 一致，原 Marker 读回、第二 Marker 写入并离线核验。沿用原串口、离线、FAT 身份门槛。每个周期均须通过全部门槛，新增 F05_10_REPEAT_GATE。原始第一轮工作流保持不变。
 
 若通过，再决定是否以同一冻结产物补充回滚对照，并将已验证的四处运行源码收敛到正式 Layout；随后取消 ImageBuilder 的特殊 /boot 扩展及双锚点要求。当前仍不对物理设备、旧 upper、异常断电或依赖 /boot 的用户自定义脚本作准入结论。main 不变。
+
+
+## 第二轮实际结果：A/B 四次正常生命周期全部通过（2026-12-12）
+
+源码 2c6f7816da11103b14cb37008eb3cb67e89e92c6，[Run 48938604065](https://github.com/SiliCAT/pogowrt-root/actions/runs/48938604065)。A Job150517855791，证据 Artifact16601556964，54538 字节，SHA256 3b3cf0c40e6f874d4cf02ee6ceccbafc092497fdfe840dc951308663c2e39556；B Job150517855444，证据 Artifact16601357862，56373 字节，SHA256 a423dea59097a4ccfdf81ab84abe6288958da5aba0a00448f8abd8a33e2a0e12。已审核实际串口与离线日志，ZIP 摘要为 GitHub 元数据，未独立下载复算。
+
+两组 F05_10_FROZEN_INPUT_READY；实际使用交付16600594830、配套 RootFS16601085109，未重新编译 ExitRD。四次早期 mount18/8:0，Management Root 中 FAT mount18 parent19，正向切根后 /.exitrd/storage/boot 及反向切根后 /storage/boot 均 mount18 parent19。两 Loop 新路径、mount_root start RC0、PID1 maps/console 连续、双 Loop poll1 解除及重复 ENXIO、STORAGE_RELEASED、NATIVE_REQUESTED、原生 reboot 均成功。QEMU RC0 timeout0，首周期4/4、次周期6/6管理员步骤。四次 FAT/EXT4 fsck0，EXT4 clean 无 needs_recovery，init/package/root/marker cmp0，第二 Marker 离线核验通过，六个接口对象始终不存在。四次 FAT_IDENTITY_GATE PASS，两组 REPEAT_GATE PASS。
+
+第一次退出与第二次启动 SHA256 一致：A 269acc3902906608ffcebebd4f1d9ec82080448c4a8974bac3d897aeded03afe；B 53ff280fa08a4a4225cea029babca87477843f0d1cf4c60ee6064a54eb0a59ad。最终 FAT A 411095b9fd725e68556f731ae7119502277dc1b150909f67e1b675ed244dda82；B f3c44030a51fcbe09f5192582776e5d78d19a777e508b09e94cc51a3256cee97。内部 CONVERGE+COMMIT A1 15.147/A2 15.075/B1 13.471/B2 13.572 秒，有限样本无明显回归，不作性能结论。累计五个正常周期成功；F05.10.01–02 收尾。
+
+## F05.10.03：必要的故障边界验证（单一晚期负对照）
+
+仅保留最晚提交点的负对照，而非重复整个 F05.08.06 两组实验。选择 B 模块化内核，同一冻结交付与 RootFS，不重建运行代码。在正常管理员会话中以 RAM 普通文件占据 /.exitrd/live-proc，令 wrapper 已迁移而 /proc 迁移失败。预期16次成功迁移（五个普通、十个 ELF、wrapper）全部逆向回滚，wrapper 首先恢复。核对 PID1 前后挂载快照，包括所有已移动对象、原根、/proc、wrapper，以及从未独立移动的 FAT 和 Management Root；FAT mount ID 与早期相同、dev_t 相同、父 ID 等于 Management Root ID，回滚前后均完全一致，业务根不存在 /boot 挂载。禁止反向切根与原生 reboot；维护接口响应并持续存活。
+
+沿用已验收的中断介质观察方案：Host 结束 QEMU 后保留原始 FAT、原始 EXT4 摘要及检查结果，只对独立 EXT4 副本执行 journal_only，检查 clean、无 needs_recovery、六个接口不存在，原始摘要不变。该实验不宣称正常关机、全服务恢复或异常断电恢复。验收标记 F05_10_RETAINED_FAT_ROLLBACK_IDENTITY=1、F05_10_ROLLBACK_GATE=EXPECTED_BLOCK、F05_NEGATIVE_REPLAYED_OBSERVATION_GATE=PASS。原 F05.08.06 历史工作流不改；main、正式运行源码、构建体系均暂不改。通过后再收敛正式源码及单锚点构建，取消 /boot 特殊注入。物理、用户自定义 /boot 依赖及其他故障仍待独立准入。
+
+独立回滚工具置于 exitrd-f05-fat-retained-rollback/，避免触发第一轮构建工作流；冻结候选不重建。

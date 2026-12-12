@@ -1,0 +1,137 @@
+name: ARMv5 ExitRD F05.10 Retained FAT Rollback
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/exitrd-nonpersistent]
+    paths:
+      - '.github/workflows/test-exitrd-f05-fat-retained-rollback.yml'
+      - 'research/armv5-lab/exitrd-f05-fat-retained-rollback/serial.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  startup:
+    name: F05.10 late pre-pivot failure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CASE_ID: B
+      CYCLE: '1'
+      FAULT: after-wrapper
+      VARIANT: B
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare isolated tools
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends qemu-system-arm cpio dosfstools mtools e2fsprogs squashfs-tools kmod binutils python3
+      - name: Retrieve frozen inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          cd "$out"
+          check() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" > "$1.json"
+            jq -e --arg digest "$2" '.digest==$digest and .expired==false' "$1.json"
+          }
+          # Freeze the exact successful first-probe delivery and matching RootFS.
+          check 16601085109 sha256:237dbf010abe47830e2c0198e9d972e826e2e5b1fc461663018cb5c1cbdd50ed
+          gh run download 48936200282 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-single-fat-loop-exitrd-rootfs-48936200282-1 --dir rootfs
+          printf '%s  %s\n' 322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a rootfs/pogowrt/pogowrt-root-aligned.squashfs | sha256sum -c -
+          check 16600594830 sha256:d505c913fa6587ac35ae9909a99765ee5b7fa5ec990962f4f6d280aa8d0f203a
+          gh run download 48937676885 --repo "$GITHUB_REPOSITORY" --name exitrd-f05-fat-retained-candidate --dir delivery
+          (cd delivery; sha256sum -c SHA256SUMS
+            printf '%s  %s\n' \
+              a5896e3b9d5010fc63c4eaea857df50ab23a765b8eb3c9cff1cf045a048951d6 boot/init \
+              c54adb63bab42ea239a1468b5aa30350ee09d25cdde6b456931acc2a8b1781b2 boot/exitrd-bootstrap.tar.gz | sha256sum -c -)
+          tar -xOf delivery/boot/exitrd-bootstrap.tar.gz runtime.tar.gz | sha256sum | tee embedded-runtime.sha256
+          grep -Eq '^bb1d439e2166cc81c253f733074c3e89b0711d581877319cff32994e3a08c2d2 ' embedded-runtime.sha256
+          echo F05_10_FROZEN_INPUT_READY
+          mkdir kernel-download
+          if [[ "$CASE_ID" == A ]]; then
+            check 16497060495 sha256:4e00ee852155b965a6e7376fd292b058c0bcc289c912d599a5226d2877f47757
+            gh run download 48735025004 --repo "$GITHUB_REPOSITORY" --name armv5-lab-kernel --dir kernel-download
+            (cd kernel-download; sha256sum -c armv5-lab-kernel.tar.gz.sha256; tar -xzf armv5-lab-kernel.tar.gz -C ..)
+          else
+            check 16579220955 sha256:f73db41cadf20736de3192197cea26ffbf6380f6c0fc28963becd90c1ae6fb4f
+            gh run download 48891298639 --repo "$GITHUB_REPOSITORY" --name exitrd-h02-modular-kernel --dir kernel-download
+            (cd kernel-download; sha256sum -c h02-kernel.tar.gz.sha256; tar -xzf h02-kernel.tar.gz -C ..)
+          fi
+          (cd kernel; sha256sum -c SHA256SUMS)
+      - name: Prepare exact delivery and early loader closure
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          bash -n research/armv5-lab/exitrd-f05-fat-retained/prepare.sh
+          sh -n research/armv5-lab/exitrd-h02/adapter
+          python3 -m py_compile research/armv5-lab/exitrd-f05-fat-retained-rollback/serial.py
+          bash research/armv5-lab/exitrd-f05-fat-retained/prepare.sh "$out" "$CASE_ID" 2>&1 | tee "$out/prepare.log"
+      - name: Exercise rollback on exact frozen delivery
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          rc=0
+          python3 research/armv5-lab/exitrd-f05-fat-retained-rollback/serial.py "$out" qemu-system-arm \
+            -M versatilepb -cpu arm926 -m 128M -accel tcg -display none -serial stdio -monitor none -nic none \
+            -kernel "$out/kernel/zImage" -dtb "$out/kernel/versatile-pb.dtb" -initrd "$out/initramfs.cpio.gz" \
+            -drive "file=$out/lab-fat.img,if=scsi,format=raw,cache=writeback" \
+            -append 'console=ttyAMA0,115200 rdinit=/init panic=1 exitrd.lab=1' -no-reboot 2>&1 | tee "$out/serial.log" || rc=$?
+          exit "$rc"
+      - name: Preserve interrupted evidence and inspect journal-replayed copy
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          rc=0
+          bash research/armv5-lab/exitrd-f05-delivery/offline.sh "$out" 2>&1 | tee "$out/offline.log" || rc=$?
+          echo "F05_NEGATIVE_OFFLINE_OBSERVATION_RC=$rc"
+          # A blocked transaction is deliberately host-stopped, not clean shutdown.
+          # Retain clean-check diagnostics but independently require immutable bytes.
+          cmp "$out/delivery/boot/init" "$out/boot-init.offline"
+          cmp "$out/delivery/boot/exitrd-bootstrap.tar.gz" "$out/package.offline"
+          cmp "$out/rootfs/pogowrt/pogowrt-root-aligned.squashfs" "$out/root.offline.squashfs"
+          # Preserve the interrupted source; never replay its journal in place.
+          sha256sum "$out/lab-fat.img" "$out/overlay.offline.img" | tee "$out/interrupted-source.sha256"
+          mkdir "$out/journal-replayed"
+          cp "$out/overlay.offline.img" "$out/journal-replayed/overlay.offline.img"
+          copy="$out/journal-replayed/overlay.offline.img"
+          cmp "$out/overlay.offline.img" "$copy"
+          replay_rc=0
+          e2fsck -p -E journal_only "$copy" 2>&1 | tee "$out/journal-replay.log" || replay_rc=$?
+          echo "F05_JOURNAL_ONLY_RC=$replay_rc"
+          sha256sum -c "$out/interrupted-source.sha256"
+          test "$replay_rc" -eq 0 || test "$replay_rc" -eq 1
+          e2fsck -f -n "$copy" 2>&1 | tee "$out/replayed-fsck.log"
+          dumpe2fs -h "$copy" 2>&1 | tee "$out/replayed-superblock.log"
+          if grep -qw needs_recovery "$out/replayed-superblock.log"; then exit 1; fi
+          grep -Eq '^Filesystem state:[[:space:]]+clean$' "$out/replayed-superblock.log"
+          bash research/armv5-lab/exitrd-f05-anchor-repeat/offline.sh "$out/journal-replayed" 2>&1 | tee "$out/replayed-static-offline.log"
+          sha256sum -c "$out/interrupted-source.sha256"
+          sha256sum "$copy" > "$out/replayed-ext4.sha256"
+          echo F05_NEGATIVE_REPLAYED_OBSERVATION_GATE=PASS
+      - name: Upload lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-f05-fat-retained-rollback
+          path: |
+            ${{ runner.temp }}/h02/*.txt
+            ${{ runner.temp }}/h02/*.json
+            ${{ runner.temp }}/h02/*.log
+            ${{ runner.temp }}/h02/*.sha256
+            ${{ runner.temp }}/h02/marker.offline
+            ${{ runner.temp }}/h02/marker.expected
+            ${{ runner.temp }}/h02/overlay.offline.img
+            ${{ runner.temp }}/h02/journal-replayed/overlay.offline.img
+            ${{ runner.temp }}/h02/early/manifest.json
+            ${{ runner.temp }}/h02/early/files.sha256
+          if-no-files-found: error
+          retention-days: 30
