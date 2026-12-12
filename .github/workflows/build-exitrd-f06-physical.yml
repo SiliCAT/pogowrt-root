@@ -52,6 +52,8 @@ jobs:
             322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a "$out/rootfs/pogowrt/pogowrt-root-aligned.squashfs" \
             bb1d439e2166cc81c253f733074c3e89b0711d581877319cff32994e3a08c2d2 "$out/runtime.tar.gz" | sha256sum -c -
       - name: Observe actual physical firmware archive
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/layout-input"
