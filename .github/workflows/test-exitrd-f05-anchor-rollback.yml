@@ -1,0 +1,119 @@
+name: ARMv5 ExitRD F05.08.06 Wrapper Rollback Controls
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/exitrd-nonpersistent]
+    paths:
+      - '.github/workflows/test-exitrd-f05-anchor-rollback.yml'
+      - 'research/armv5-lab/exitrd-f05-anchor-rollback/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  startup:
+    name: F05.08.06 ${{ matrix.fault }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [before-wrapper, after-wrapper]
+    env:
+      CASE_ID: B
+      CYCLE: '1'
+      FAULT: ${{ matrix.fault }}
+      VARIANT: B
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare isolated tools
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends qemu-system-arm cpio dosfstools mtools e2fsprogs squashfs-tools kmod binutils python3
+      - name: Retrieve frozen inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          cd "$out"
+          check() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" > "$1.json"
+            jq -e --arg digest "$2" '.digest==$digest and .expired==false' "$1.json"
+          }
+          check 16590609912 sha256:9911818b4a30a18dcb291872e39f04dd92f30ce59c6e8eb85781ad8bb201b27d
+          gh run download 48915114126 --repo "$GITHUB_REPOSITORY" --name exitrd-f05-static-anchor-candidate --dir delivery
+          (cd delivery; sha256sum -c ALL-SHA256SUMS
+            printf '%s  %s\n' \
+              4851770a17246d2336e2e4c62de232404a0e6d8c39375041b6649fe177521f5d pogowrt-root-aligned.squashfs \
+              77c7a1ece2a7626b6ba68172da6db1cdc54c46603d01aff37a4f9e194a779c34 runtime.tar.gz \
+              3f8ab5a05a6e7f68762242ef805b279c5b59ddb2b5070c5b7387021c983af985 boot/init \
+              c58ec6c81472aef88cb879005ca8cca66cdf2679e9c458597e7f82facfc9607d boot/exitrd-bootstrap.tar.gz | sha256sum -c -)
+          mkdir -p rootfs/pogowrt
+          cp delivery/pogowrt-root-aligned.squashfs rootfs/pogowrt/
+          mkdir kernel-download
+          if [[ "$CASE_ID" == A ]]; then
+            check 16497060495 sha256:4e00ee852155b965a6e7376fd292b058c0bcc289c912d599a5226d2877f47757
+            gh run download 48735025004 --repo "$GITHUB_REPOSITORY" --name armv5-lab-kernel --dir kernel-download
+            (cd kernel-download; sha256sum -c armv5-lab-kernel.tar.gz.sha256; tar -xzf armv5-lab-kernel.tar.gz -C ..)
+          else
+            check 16579220955 sha256:f73db41cadf20736de3192197cea26ffbf6380f6c0fc28963becd90c1ae6fb4f
+            gh run download 48891298639 --repo "$GITHUB_REPOSITORY" --name exitrd-h02-modular-kernel --dir kernel-download
+            (cd kernel-download; sha256sum -c h02-kernel.tar.gz.sha256; tar -xzf h02-kernel.tar.gz -C ..)
+          fi
+          (cd kernel; sha256sum -c SHA256SUMS)
+      - name: Prepare exact delivery and early loader closure
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          bash -n research/armv5-lab/exitrd-f05-anchor-repeat/prepare.sh
+          sh -n research/armv5-lab/exitrd-h02/adapter
+          python3 -m py_compile research/armv5-lab/exitrd-f05-anchor-rollback/serial.py
+          bash research/armv5-lab/exitrd-f05-anchor-repeat/prepare.sh "$out" "$CASE_ID" 2>&1 | tee "$out/prepare.log"
+      - name: Exercise rollback on exact frozen delivery
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          rc=0
+          python3 research/armv5-lab/exitrd-f05-anchor-rollback/serial.py "$out" qemu-system-arm \
+            -M versatilepb -cpu arm926 -m 128M -accel tcg -display none -serial stdio -monitor none -nic none \
+            -kernel "$out/kernel/zImage" -dtb "$out/kernel/versatile-pb.dtb" -initrd "$out/initramfs.cpio.gz" \
+            -drive "file=$out/lab-fat.img,if=scsi,format=raw,cache=writeback" \
+            -append 'console=ttyAMA0,115200 rdinit=/init panic=1 exitrd.lab=1' -no-reboot 2>&1 | tee "$out/serial.log" || rc=$?
+          exit "$rc"
+      - name: Observe interrupted medium without repair
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/h02"
+          rc=0
+          bash research/armv5-lab/exitrd-f05-delivery/offline.sh "$out" 2>&1 | tee "$out/offline.log" || rc=$?
+          echo "F05_NEGATIVE_OFFLINE_OBSERVATION_RC=$rc"
+          # A blocked transaction is deliberately host-stopped, not clean shutdown.
+          # Retain clean-check diagnostics but independently require immutable bytes.
+          cmp "$out/delivery/boot/init" "$out/boot-init.offline"
+          cmp "$out/delivery/boot/exitrd-bootstrap.tar.gz" "$out/package.offline"
+          cmp "$out/rootfs/pogowrt/pogowrt-root-aligned.squashfs" "$out/root.offline.squashfs"
+          bash research/armv5-lab/exitrd-f05-anchor-repeat/offline.sh "$out" 2>&1 | tee "$out/static-offline.log"
+          sha256sum "$out/lab-fat.img" > "$out/fat-after.sha256"
+      - name: Upload lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-f05-anchor-rollback-${{ matrix.fault }}
+          path: |
+            ${{ runner.temp }}/h02/*.txt
+            ${{ runner.temp }}/h02/*.json
+            ${{ runner.temp }}/h02/*.log
+            ${{ runner.temp }}/h02/*.sha256
+            ${{ runner.temp }}/h02/marker.offline
+            ${{ runner.temp }}/h02/marker.expected
+            ${{ runner.temp }}/h02/early/manifest.json
+            ${{ runner.temp }}/h02/early/files.sha256
+          if-no-files-found: error
+          retention-days: 30
