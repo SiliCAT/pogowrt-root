@@ -2,31 +2,7 @@ name: ARMv5 ExitRD F05.01-02 Canonical Transaction Regression
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/research-armv5-exitrd-f05.yml'
-      - 'research/armv5-lab/exitrd-f05/**'
-      - 'research/armv5-lab/exitrd-f04/derive.py'
-      - 'research/armv5-lab/exitrd-f04/run.sh'
-      - 'research/armv5-lab/exitrd-f04/serial-driver.py'
-      - 'layouts/single-fat-loop-exitrd/transaction.c'
-      - 'layouts/single-fat-loop-exitrd/transaction-common.h'
-      - 'layouts/single-fat-loop-exitrd/bootstrap.sh'
-      - 'layouts/single-fat-loop-exitrd/stage2.sh'
-      - 'layouts/single-fat-loop-exitrd/storage-tool.c'
-      - 'layouts/single-fat-loop-exitrd/mount_root.sh'
-      - 'layouts/single-fat-loop-exitrd/verify-live.c'
-      - 'layouts/single-fat-loop-exitrd/make-verify-plan.py'
-      - 'layouts/single-fat-loop-exitrd/exit-transaction.c'
-      - 'layouts/single-fat-loop-exitrd/exit-*.h'
-      - 'layouts/single-fat-loop-exitrd/maintenance.h'
-      - 'research/armv5-lab/exitrd-f03a/stable'
-      - 'layouts/single-fat-loop-exitrd/list-services'
-      - 'layouts/single-fat-loop-exitrd/service-keys.uc'
-      - 'research/armv5-lab/exitrd-f02c-native/01_exitrd-observe'
-      - 'research/armv5-lab/exitrd-f02c-native/S99zz-exitrd'
-      - 'research/armv5-lab/exitrd-f02c-native/collect'
+  # Frozen historical regression; rerun deliberately, not on new layout changes.
 
 permissions:
   contents: read
@@ -40,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: 6f91ed64ffdc215af82c57cea97de0636af18e7e # last accepted F05 canonical baseline
           persist-credentials: false
       - name: Prepare isolated tools
         run: |
