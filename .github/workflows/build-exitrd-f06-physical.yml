@@ -1,0 +1,126 @@
+name: Build ExitRD F06.02 Physical Lab Candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/exitrd-nonpersistent]
+    paths:
+      - '.github/workflows/build-exitrd-f06-physical.yml'
+      - 'research/armv5-lab/exitrd-f06-physical/**'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  layout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare build tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/layout-input"
+          git rev-parse HEAD > "$RUNNER_TEMP/layout-input/source-commit.txt"
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update 2>&1 | tee "$RUNNER_TEMP/layout-input/apt-update.log"
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi python3 gcc cpio qemu-user kmod 2>&1 | tee "$RUNNER_TEMP/layout-input/apt-install.log"
+      - name: Retrieve exact qualified F05.10 inputs and reference payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/layout-input"
+          check() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" > "$out/$1.json"
+            jq -e --arg digest "$2" '.digest==$digest and .expired==false' "$out/$1.json"
+          }
+          check 16601085109 sha256:237dbf010abe47830e2c0198e9d972e826e2e5b1fc461663018cb5c1cbdd50ed
+          gh run download 48936200282 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-single-fat-loop-exitrd-rootfs-48936200282-1 --dir "$out/rootfs"
+          check 16600594830 sha256:d505c913fa6587ac35ae9909a99765ee5b7fa5ec990962f4f6d280aa8d0f203a
+          gh run download 48937676885 --repo "$GITHUB_REPOSITORY" --name exitrd-f05-fat-retained-candidate --dir "$out/reference"
+          (cd "$out/reference"; sha256sum -c SHA256SUMS
+            printf '%s  %s\n' \
+              a5896e3b9d5010fc63c4eaea857df50ab23a765b8eb3c9cff1cf045a048951d6 boot/init \
+              c54adb63bab42ea239a1468b5aa30350ee09d25cdde6b456931acc2a8b1781b2 boot/exitrd-bootstrap.tar.gz | sha256sum -c -)
+          tar -xOf "$out/reference/boot/exitrd-bootstrap.tar.gz" runtime.tar.gz > "$out/runtime.tar.gz"
+          printf '%s  %s\n' \
+            322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a "$out/rootfs/pogowrt/pogowrt-root-aligned.squashfs" \
+            bb1d439e2166cc81c253f733074c3e89b0711d581877319cff32994e3a08c2d2 "$out/runtime.tar.gz" | sha256sum -c -
+      - name: Observe actual physical firmware archive
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/layout-input"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16514721130" > "$out/physical-firmware.json"
+          jq -e '.digest=="sha256:8b4c2a9b0dd07f6df4bf8db6187c28ec80e0120b864776ff7b5805f6a3f80cbe" and .expired==false' "$out/physical-firmware.json"
+          gh run download 48757046846 --repo "$GITHUB_REPOSITORY" --name pogov4-images-48757046846-1 --dir "$out/physical"
+          printf '%s  %s\n' cb27d9ccc3982fc660b361b0de1efded18993cc510b8119fce1c6b89d678077c "$out/physical/openwrt/lio-uImage" | sha256sum -c -
+          python3 research/armv5-lab/exitrd-f06-physical/inspect-uimage.py "$out/physical/openwrt/lio-uImage" "$out/early" | tee "$out/early-report.json"
+          if [[ -f "$out/early/initramfs.cpio" ]]; then
+            mkdir "$out/early/root"
+            (cd "$out/early/root"; sudo -n cpio --quiet -idmu --no-absolute-filenames < ../initramfs.cpio)
+            rc=0
+            qemu-arm -L "$out/early/root" "$out/early/root/bin/busybox" --list > "$out/early-applets.txt" 2> "$out/early-applets-error.txt" || rc=$?
+            printf 'busybox_list_rc=%s\n' "$rc" | tee "$out/early-applets-result.txt"
+            for name in loop ext4 jbd2 mbcache crc32c_generic; do
+              find "$out/early/root/lib/modules" -name "$name.ko" -print -exec modinfo {} \; || :
+            done | tee "$out/early-modinfo.log"
+          else
+            printf 'Exact embedded archive unavailable; see early-report.json\n' | tee "$out/early-applets-result.txt"
+          fi
+      - name: Build physical-only candidate from frozen canonical source
+        run: |
+          set -euo pipefail
+          in="$RUNNER_TEMP/layout-input"
+          src="$in/source"
+          mkdir "$src"
+          git archive 6a67d153f97389f1e6aa76c0588388ea504d101e layouts/single-fat-loop-exitrd | tar -x -C "$src" --strip-components=2
+          gcc -std=c11 -Wall -Wextra -Werror research/armv5-lab/exitrd-f06-physical/guard-test.c -o "$in/guard-test"
+          "$in/guard-test"
+          python3 research/armv5-lab/exitrd-f06-physical/render.py "$src"
+          for file in bootstrap.sh request.c transaction.c build-layout.sh; do
+            rc=0
+            diff -u "layouts/single-fat-loop-exitrd/$file" "$src/$file" > "$in/$file.diff" || rc=$?
+            test "$rc" -eq 1
+          done
+          for file in stage2-layout.sh mount_root.sh exit-release.h; do cmp "layouts/single-fat-loop-exitrd/$file" "$src/$file"; done
+          bash "$src/build-layout.sh" "$in/rootfs/pogowrt/pogowrt-root-aligned.squashfs" "$in/runtime.tar.gz" "$RUNNER_TEMP/layout-build" 2>&1 | tee "$in/build.log"
+      - name: Observe physical candidate delivery
+        id: build
+        run: |
+          set -euo pipefail
+          bash layouts/single-fat-loop-exitrd/report-layout.sh "$RUNNER_TEMP/layout-build" 2>&1 | tee "$RUNNER_TEMP/layout-input/report.log"
+          out="$RUNNER_TEMP/layout-input"
+          mkdir "$out/old-payload" "$out/new-payload"
+          tar -xzf "$out/reference/boot/exitrd-bootstrap.tar.gz" -C "$out/old-payload"
+          tar -xzf "$RUNNER_TEMP/layout-build/delivery/boot/exitrd-bootstrap.tar.gz" -C "$out/new-payload"
+          for f in runtime.tar.gz stage2 support/storage-tool support/verify-live support/mount_root support/verify-plan.tsv support/rootfs.sha256 support/list-services support/service-keys.uc; do
+            cmp "$out/old-payload/$f" "$out/new-payload/$f"
+          done
+          echo F06_UNCHANGED_PAYLOAD_COMPONENTS=PASS
+      - name: Upload candidate delivery
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-layout-candidate-f06-physical-lab
+          path: ${{ runner.temp }}/layout-build/delivery/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload independent evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: exitrd-f06-physical-build-evidence
+          path: |
+            ${{ runner.temp }}/layout-input/*.txt
+            ${{ runner.temp }}/layout-input/*.json
+            ${{ runner.temp }}/layout-input/*.log
+            ${{ runner.temp }}/layout-input/*.diff
+            ${{ runner.temp }}/layout-input/early/early-inventory.json
+            ${{ runner.temp }}/layout-build/evidence/layout-report.txt
+          if-no-files-found: error
+          retention-days: 30
