@@ -1,7 +1,56 @@
-# F05.09.03 — Layout build-time increment
+# F05.09.03 — Layout 构建期增量注入
 
-User selected Layout build-time incremental injection. Keep software profiles pogowrt/luci independent from Layout. Default layout=none retains ordinary RootFS content intent, make arguments, paths and Artifact naming (provenance gains fields). Explicit single-fat-loop-exitrd creates exactly two empty 0755 directories in the newly copied Host FILES tree; directory creation is an assembly operation, collision fails without overwriting recipe-owned data. The ImageBuilder retains responsibility for final root ownership and packing. No Guest mode, no placeholder files, no post-pack append, no copy of software profiles. Internal output filenames unchanged, ExitRD combination has explicit Artifact/evidence filename suffix.
+## 一、设计原则与组合规范
 
-F05.09.03.01–02 implemented in scripts/build_inputs.py and build-rootfs.py, build-rootfs.yml (dispatch plus reusable entry), fixture tests. F05.09.03.03 runs same existing assembly workflow twice in independent jobs with image=pogowrt and identical IB source 48757046846 attempt1 (previous rootfs run48826882184 logs report IB artifact16514817203 sha256:24d0de64296f3b46d6b0274626092fec9e9f9321752bfb8e241282eb8ec4b38c). Compare extracted packed trees and record actual mode/owner/type/children/xattrs, bytes/hash, link/device identity, hardlink groups and mtime separately. Observe actual console node; no automatic verdict or report-driven gating under AGENTS.md. Unit test assertions are fixture tests, not firmware acceptance. Build/extraction operations expose actual errors. No claim that ImageBuilder preserves empty dirs until observed.
+根据用户确定的方案，采用 Layout 构建期增量注入，保持 `pogowrt`、`luci` 等 RootFS 软件配方与 Layout 相互独立。
 
-New paired Runtime and Layout build (F05.09.03.04) and lifecycle (F05.09.03.05) follow actual evidence; existing qualified P03 and F05.09 build pins unchanged. Main unchanged; no physical admission or historical upper reuse. Existing reports remain observational. No new runtime source changes.
+默认 `layout=none` 保持普通 RootFS 原有的内容设计、make 参数、输出路径及 Artifact 命名；仅在构建来源记录中增加 Layout 相关字段。显式选择 `single-fat-loop-exitrd` 时，在 Host 本次新复制的 FILES 文件树中创建 `/.exitrd`、`/boot` 两个权限为 0755 的空目录。目录创建属于组装操作；如与软件配方中的既有路径冲突，则报告实际创建错误，不覆盖配方数据。最终所有者归一化及打包仍由 ImageBuilder 负责。
+
+不引入 Guest 运行期模式、不使用占位文件、不对已打包 SquashFS 做追加、不复制完整软件配方。内部输出文件名不变，ExitRD 组合的 Artifact 与证据文件名增加明确的 Layout 后缀。
+
+## 二、实施与对照实验设计
+
+F05.09.03.01～02 已在 `scripts/build_inputs.py`、`scripts/build-rootfs.py`、`build-rootfs.yml`（手动触发及可复用入口）与单元测试中落实。
+
+F05.09.03.03 在两个独立 Job 中调用同一个现有组装工作流，均选择 `image=pogowrt`、相同 ImageBuilder 来源 Run 48757046846 Attempt 1。此前 RootFS Run 48826882184 的日志记录 ImageBuilder Artifact 16514817203，SHA256 为 `24d0de64296f3b46d6b0274626092fec9e9f9321752bfb8e241282eb8ec4b38c`。
+
+比较从实际打包产物解出的文件树，记录类型、权限、所有者、子目录内容、扩展属性、文件字节数与摘要、链接与设备节点身份、Hardlink 关系，并独立记录 mtime。观察实际 Console 节点。依照 AGENTS.md，不在观察报告中自动给出验收判定或驱动工作流控制。单元测试断言只验证测试夹具及工具行为，不等于固件验收；构建及解包操作保留自身的执行错误。在取得实际证据前，不假定 ImageBuilder 一定保留空目录。
+
+## 三、后续工作及边界
+
+依据实际观察再开展新配套 Runtime、Layout 构建（F05.09.03.04）及完整生命周期（F05.09.03.05）。此前已验收的 P03、F05.09 固定构建输入保持不变。保持 main 不变，不开放物理部署，不复用历史 upper。既有报告继续遵循观察性规范，不改变运行源码。
+
+---
+
+## 四、第一轮对照实验实测补记（2026-12-12）
+
+源码 7dd03409518f4dffbcc419698cd4ab26d22d9e5a；[Run 48936200282](https://github.com/SiliCAT/pogowrt-root/actions/runs/48936200282)。四个 Job 成功，实际单元测试 16/16。两组均实际下载同一 ImageBuilder Artifact 16514817203。已阅读实际 Job 日志及 Artifact 元数据，未独立复算 ZIP 摘要。
+
+| 项目 | A：none | B：single-fat-loop-exitrd |
+|---|---|---|
+| Job | 150510051633 | 150510051721 |
+| RootFS Artifact | 16600650743 | 16601085109 |
+| 路径数（含根） | 1026 | 1027 |
+| /.exitrd | 不存在 | 空目录，root:root，0755，无 xattr |
+| /boot | 不存在 | 不存在 |
+| 原有路径移除 | — | 无 |
+| 原有内容/元数据、mtime 差异 | — | 无 |
+| /dev/console | 字符设备 5:1，0600，root:root | 相同 |
+| Hardlink 组 | 无 | 无 |
+
+A SquashFS SHA256：`aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629`，与冻结原版字节一致。B SquashFS SHA256：`322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a`。A 原生 tar.gz SHA256：`e8b4ad4f66abe022654b4e1df8dd1222c63bb86c5265045f5658d00499179e32`；B：`348edf0d0132939123547c49de82821746885af2582f614932288947ec086720`。比较证据 Artifact 16600845445，SHA256 `b031cb207865b9c00cf0619d0a74d869e7364d9cd9e6581f794985bf8922f64c`。
+
+A 默认行为取得字节等价证据；B 实际仅新增 /.exitrd，未满足两个静态锚点的预期。F05.09.03.03 尚未收尾，不进入配套 Runtime/Layout 构建。B 组证据压缩包已按 Layout 后缀生成，但上传路径仍引用普通名称，日志明确提示找不到文件，故 B 独立组装证据 Artifact 缺失；比较报告和 B RootFS 产物仍在。另行触发的旧固定输入构建 Run 48936200211 实际字节等价门槛通过（交付 16600440944），不属于新 RootFS 验收。
+
+## 五、第二轮最小修订：原生清理之后、镜像打包之前补入 /boot
+
+OpenWrt v25.12.0 上游 `include/rootfs.mk` 的 `prepare_rootfs` 在复制 FILES 后明确执行 `rm -rf $(1)/boot`；ImageBuilder 顶层 `_call_image` 顺序调用 `prepare_rootfs`、`build_image`。来源：
+
+- https://github.com/openwrt/openwrt/blob/v25.12.0/include/rootfs.mk
+- https://github.com/openwrt/openwrt/blob/v25.12.0/target/imagebuilder/files/Makefile
+
+这与第一轮观察相符。下一轮同时记录实际下载的 ImageBuilder 中上述两个源文件，以核对冻结输入与上游实现是否一致。
+
+保持原 FILES 增量与正常 ImageBuilder 构建流程；仅 ExitRD 组合在 Host 向新解包的 ImageBuilder 工作目录复制一份 Layout 专属的外部 Makefile（`imagebuilder.mk`），通过 GNU Make 的原生 MAKEFILES 加载机制，为顶层 `build_image` 添加一个前置目标。在原生 prepare_rootfs 清理完成后、镜像生成前重新提供 /boot 空目录；如果设置了 SOURCE_DATE_EPOCH，则沿用其时间戳。普通构建不加载此文件。不改 OpenWrt 或 ImageBuilder 原始 Makefile、不关闭原生清理规则、不新增 Guest 状态、不后置重打包。现阶段是待实测的 Host 集成候选；若实际 ImageBuilder 存在进一步清理或目标不兼容，保留真实观察，不自动切换其他机制。
+
+同步修正证据上传路径，使其与生成文件名称使用同一 BUILD_LABEL。增加递归 make 测试夹具，确认原生清理先于静态目录补入，并确认普通分支行为不变。重新运行相同 A/B 对照；全部观察项目与前一轮一致，保留原始失败差异。报告仍然不输出固件合格判定。既有冻结运行产物与 main 不变。

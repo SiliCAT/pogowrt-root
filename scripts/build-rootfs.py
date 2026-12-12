@@ -52,14 +52,26 @@ def main():
     (evidence / "assembly-inputs.json").write_text(json.dumps({
         "image": args.image, "layout": args.layout,
         "layout_directories": ["/" + name for name in directories],
+        "layout_makefile": ("layouts/single-fat-loop-exitrd/imagebuilder.mk"
+                            if args.layout == "single-fat-loop-exitrd" else None),
         "profile": "cloudengines_pogoplugv4", "packages": packages,
         "disabled_services": disabled_services,
         "openssl_conf": str(openssl_config),
         "openssl_conf_source": str(openssl_source.resolve()),
         "files": str(overlay), "command": command,
     }, indent=2) + "\n")
-    subprocess.run(command, cwd=builder, check=True,
-                   env={**os.environ, "OPENSSL_CONF": str(openssl_config)})
+    env = {**os.environ, "OPENSSL_CONF": str(openssl_config)}
+    if args.layout == "single-fat-loop-exitrd":
+        extension = project / "layouts/single-fat-loop-exitrd/imagebuilder.mk"
+        local = builder / ".pogowrt-layout.mk"
+        # Relative name is valid even if the workspace path contains spaces.
+        # MAKEFILES is inherited by the top-level build_image submake.
+        with local.open("xb") as stream:
+            stream.write(extension.read_bytes())
+        shutil.copyfile(local, evidence / "imagebuilder-layout.mk")
+        env["MAKEFILES"] = " ".join(
+            value for value in (env.get("MAKEFILES", ""), local.name) if value)
+    subprocess.run(command, cwd=builder, check=True, env=env)
 
 
 if __name__ == "__main__":

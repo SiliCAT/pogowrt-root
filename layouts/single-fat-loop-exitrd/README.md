@@ -45,3 +45,5 @@ F05.03–04 与 F05.07 历史方案仅用于历史证据；本目录当前以 F0
 ## F05.09.03 Host 构建期静态结构增量
 
 RootFS 软件配方 (pogowrt/luci) 与 Layout 独立。常规 Assemble rootfs from ImageBuilder 工作流新增 layout 参数：默认 none 保持旧行为，显式 single-fat-loop-exitrd 才在全新 FILES 目录中创建 .exitrd 与 boot 两个 0755 空目录，随后由原生 ImageBuilder 打包。无 .gitkeep 占位文件、无 Guest 注入、无后置 SquashFS 追加、无修改源配方。保留普通 Artifact 名称；ExitRD 组合在 Artifact 名称中增加 Layout 后缀，内部 rootfs 文件名保持不变。新镜像仍需独立观察实际打包结构并生成配套 Runtime/Layout，不能直接使用旧 P03 固定输入的交付包。此阶段不移除 QEMU guard 或允许物理部署。
+
+第一轮实际 ImageBuilder 构建只保留 /.exitrd，原生 prepare_rootfs 会移除 /boot。第二轮通过 Layout 专属 imagebuilder.mk 与 GNU Make MAKEFILES，在原生清理后、build_image 前补入 /boot；不修改 IB 原始文件。该 Host 扩展仍需实际打包观察，详细记录见 [组合构建规范](../../docs/research/exitrd/recipe-layout-composition.md)。

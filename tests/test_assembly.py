@@ -28,6 +28,8 @@ class AssemblyTest(unittest.TestCase):
         self.write("project/images/luci/packages.list", "luci\nflock\n")
         self.write("project/images/luci/disabled-services.list", "# defaults\n")
         self.openssl_config = self.write("project/configs/imagebuilder/openssl.cnf", "# Host signing configuration fixture\n[req]\ndistinguished_name=req_dn\n[req_dn]\n")
+        extension = "layouts/single-fat-loop-exitrd/imagebuilder.mk"
+        self.write("project/" + extension, (PROJECT / extension).read_bytes())
 
     def write(self, relative, content):
         path = self.workspace / relative
@@ -124,6 +126,44 @@ image:
                             self.assertEqual(target.stat().st_mode & 0o777, 0o755)
                             self.assertEqual(list(target.iterdir()), [])
                     self.assertTrue((builder / "invoked").exists())
+
+    def test_layout_make_extension_runs_after_native_cleanup(self):
+        self.write("project/images/luci/files/.gitkeep", "")
+        for layout in ("none", "single-fat-loop-exitrd"):
+            with self.subTest(layout=layout):
+                root = self.workspace / layout
+                builder = root / "work/imagebuilder"
+                builder.mkdir(parents=True)
+                makefile = builder / "Makefile"
+                makefile.write_text("""TARGET_DIR := $(CURDIR)/root
+export SOURCE_DATE_EPOCH := 1772496855
+image:
+	mkdir -p "$(TARGET_DIR)"
+	cp -a "$(FILES)/." "$(TARGET_DIR)/"
+	$(MAKE) prepare_rootfs
+	$(MAKE) build_image
+prepare_rootfs:
+	rm -rf "$(TARGET_DIR)/boot"
+build_image:
+	@touch invoked
+""")
+                before = makefile.read_bytes()
+                result = self.script("build-rootfs.py", "--project", self.project,
+                                     "--workspace", root, "--image", "luci",
+                                     "--layout", layout)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue((builder / "invoked").exists())
+                self.assertEqual(makefile.read_bytes(), before)
+                for name in (".exitrd", "boot"):
+                    target = builder / "root" / name
+                    self.assertEqual(target.exists(), layout != "none")
+                    if layout != "none":
+                        self.assertTrue(target.is_dir())
+                        self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+                        self.assertEqual(list(target.iterdir()), [])
+                self.assertEqual((builder / ".pogowrt-layout.mk").exists(), layout != "none")
+                if layout != "none":
+                    self.assertEqual((builder / "root/boot").stat().st_mtime, 1772496855)
 
     def test_layout_increment_does_not_replace_recipe_path(self):
         self.write("project/images/luci/files/boot", "recipe-owned file")

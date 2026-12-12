@@ -7,6 +7,7 @@ on:
       - '.github/workflows/test-exitrd-rootfs-layout.yml'
       - '.github/workflows/build-rootfs.yml'
       - 'scripts/build-rootfs.py'
+      - 'layouts/single-fat-loop-exitrd/imagebuilder.mk'
       - 'scripts/build_inputs.py'
       - 'scripts/report-layout-rootfs.py'
       - 'tests/test_assembly.py'
