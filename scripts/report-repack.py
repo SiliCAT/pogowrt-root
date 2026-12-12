@@ -30,7 +30,7 @@ def main():
     builder = workspace / "work/imagebuilder"
     evidence = workspace / "evidence"
     report = Report()
-    report.add("Selected image recipe", "Explicit pogowrt or luci recipe", args.image)
+    report.add("Selected image recipe", "Explicit registered RootFS recipe", args.image)
     for name in ["GITHUB_REPOSITORY", "GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "SOURCE_RUN_ID", "SOURCE_RUN_ATTEMPT"]:
         report.add(name, "Record assembly and IB source context", os.environ.get(name), None if name in os.environ else "Variable was not supplied")
     report.observe("Assembly project HEAD", "Record the recipe revision", lambda: command_output(["git", "rev-parse", "HEAD"], cwd=project))

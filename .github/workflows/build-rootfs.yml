@@ -11,6 +11,7 @@ on:
         options:
           - pogowrt
           - luci
+          - pogowrt-lab
       layout:
         description: 'Optional build-time Layout structure'
         required: true

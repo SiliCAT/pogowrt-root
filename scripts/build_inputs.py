@@ -1,6 +1,6 @@
 """Shared inputs for source compilation and ImageBuilder assembly."""
 
-IMAGE_NAMES = ("pogowrt", "luci")
+IMAGE_NAMES = ("pogowrt", "luci", "pogowrt-lab")
 
 # Host-side static structure, independent of software recipes.
 LAYOUT_ROOTFS_DIRS = {

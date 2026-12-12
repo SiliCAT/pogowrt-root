@@ -59,7 +59,7 @@ class AssemblyTest(unittest.TestCase):
         merged = source_config(PROJECT)
         for name in packages:
             self.assertIn(f"CONFIG_PACKAGE_{name}=y\n", merged)
-            for image in ["pogowrt", "luci"]:
+            for image in ["pogowrt", "luci", "pogowrt-lab"]:
                 self.assertIn(name, image_packages(PROJECT, image))
         self.assertIn("luci", image_packages(PROJECT, "luci"))
         self.assertNotIn("luci", image_packages(PROJECT, "pogowrt"))
@@ -93,7 +93,7 @@ image:
         self.assertEqual(context["packages"], ["flock", "kmod-fs-nfs-v4", "luci"])
 
     def test_layout_increment_is_independent_of_recipe_and_default(self):
-        for image in ("pogowrt", "luci"):
+        for image in ("pogowrt", "luci", "pogowrt-lab"):
             shutil.copytree(PROJECT / "images" / image,
                             self.project / "images" / image, dirs_exist_ok=True)
             for layout in ("none", "single-fat-loop-exitrd"):
@@ -224,6 +224,28 @@ image:
         context = json.loads((self.workspace / "evidence/assembly-inputs.json").read_text())
         self.assertEqual(context["image"], "pogowrt")
         self.assertEqual(context["disabled_services"], ["dnsmasq", "odhcpd"])
+
+    def test_pogowrt_lab_recipe_changes_only_lan_dhcp_client(self):
+        base = PROJECT / "images/pogowrt"
+        lab = PROJECT / "images/pogowrt-lab"
+        base_files = {p.relative_to(base) for p in base.rglob("*")
+                      if p.is_file() and p.name != "README.md"}
+        lab_files = {p.relative_to(lab) for p in lab.rglob("*")
+                     if p.is_file() and p.name != "README.md"}
+        self.assertEqual(base_files, lab_files)
+        network = Path("files/etc/config/network")
+        for relative in base_files:
+            original = (base / relative).read_bytes()
+            expected = original
+            if relative == network:
+                old = b"        option proto 'static'\n        list ipaddr '172.16.16.1/24'"
+                self.assertEqual(original.count(old), 1)
+                expected = original.replace(old, b"        option proto 'dhcp'")
+            self.assertEqual((lab / relative).read_bytes(), expected, str(relative))
+            self.assertEqual((lab / relative).stat().st_mode & 0o777,
+                             (base / relative).stat().st_mode & 0o777)
+        self.assertEqual(image_packages(PROJECT, "pogowrt-lab"),
+                         image_packages(PROJECT, "pogowrt"))
 
     def test_disabled_service_differences_are_reported_without_a_verdict(self):
         self.write("project/images/pogowrt/disabled-services.list", "dnsmasq\nodhcpd\n")
