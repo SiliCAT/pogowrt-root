@@ -63,3 +63,9 @@ E00/01/02 审核后另行确认是否采用现有冻结候选或实验观察版�
 ## E04 后续 F07
 
 独立工作机只读离线 fsck.fat -n、e2fsck -fn overlay.img（先确认真实未挂载介质并以只读路径取得文件），记录摘要、dirty/修复需求、旧/新数据指纹及实际 reboot 结果。不能事先声称 clean，不在已挂载设备上修复。重复启动及慢 I/O/失败维护/其他启动介质另行批准。当前只执行设计和 E00 只读预检，不启动退出事务。
+
+## 2026-12-12 研究顺序调整
+
+E00 实测：debugfs 已注册与挂载，tracefs 未观察到注册，两个 available_events 均不可读；K脚本7项（gpio_switch、dropbear、log、boot、network、sysfixtime、umount）；实际 udhcpc PID2787、ujail2874/ntpd2876，NTP 参数含172.16.16.249。四份 FAT 冻结输入 SHA256 与 D01 清单逐项一致；storage.state 16 8:1 18 7:0 19 7:1 22 0:18，mountinfo 与 B02 相同，10 ELF/1 wrapper Bind 保持。此补足当前介质文件身份，但初始离线 clean、恢复介质与截停仍待确认。没有 tracepoint 实测，不修改内核以取得 E03 证据。
+
+操作者决定：[W01 QEMU ARMv5 Watchdog](w01-qemu-watchdog-backlog.md) 必须完成，移入慢速研究通道；[W02 通用原生退出动作](w02-native-exit-actions.md) 为当前主线。暂缓 E03 物理退出，现有实机和物理候选冻结。此前单次 reboot 观察方案为历史设计，不自动授权任何退出。W02 独立完成普通 QEMU 机制回归，后续深度 Watchdog 联合研究及 Orion 实机验收分别保留。
