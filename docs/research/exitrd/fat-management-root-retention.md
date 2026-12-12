@@ -58,3 +58,11 @@
 ## F05.10.04 / F05.09.03 工程收敛
 
 直接落实已实测的四处运行源码替换；最终 release_layout 不改。正式 build-layout 固定新镜像及完整 Runtime 摘要（从已验收包提取），manifest 直接校验 source 对应镜像，避免重复固定成员摘要；直接构建必须与冻结两 FAT 文件逐字节一致。Host FILES 仅增加 /.exitrd，移除 imagebuilder.mk、MAKEFILES 特殊注入及相关观察步骤；同步更新夹具与实际打包观察要求，保留证据命名修正。重新运行原普通/ExitRD A/B 组合构建，报告保持观察性，人工比较 SHA 与冻结镜像。历史 F05.10 探针改手动触发并固定首次成功源码，避免对正式新版重复转换。其他历史工作流未全面复验。此次不泛化 build-layout 的输入契约，若新镜像不同须先分析差异；若相同可直接使用已绑定的 Runtime。正式产物仍需独立验收，main 不变；物理 Watchdog、任意 upper、旧介质及用户 /boot 依赖均不在本次范围。
+
+## F05.10.04 正式构建实测收尾（2026-12-12）
+
+源码 6a67d153f97389f1e6aa76c0588388ea504d101e，[Run 48939954791](https://github.com/SiliCAT/pogowrt-root/actions/runs/48939954791)，Job150522225780 全步骤成功。正式交付 Artifact16602032217，1923691 字节，SHA256 1dfde96f1938c7ddcb53e64054a9e8de301149fad8b56741096c79f866717244；独立证据 Artifact16601808043，9320 字节，SHA256 bda29a65cef3dbb981f74e9e55ef50d5d55ea6e434e5044f72b0a8ab2e3c2519。已审核实际构建及 cmp 日志，ZIP 摘要为 GitHub 元数据，未独立下载复算。F05_10_EXACT_PAYLOAD_GATE=PASS；boot/init SHA256 a5896e3b9d5010fc63c4eaea857df50ab23a765b8eb3c9cff1cf045a048951d6，boot/exitrd-bootstrap.tar.gz SHA256 c54adb63bab42ea239a1468b5aa30350ee09d25cdde6b456931acc2a8b1781b2，二者与已验收研究候选逐字节一致。配套 RootFS 与 Runtime 身份核验成功，直接构建不调用 research 变换。F05.09.03 同次单锚点 RootFS 组合构建 Run48939954816 实际 A/B 产物分别与旧冻结输入 SHA256 一致（见 recipe-layout-composition.md）。正式源码收敛及固定输入构建验收结束。
+
+## F05.10.05 新正式交付物独立验收
+
+不再重复四轮 A/B 与晚期回滚专项。只取本次正式 RootFS Artifact16602440796（Run48939954816）及正式 Layout Artifact16602032217（Run48939954791），校核两个 FAT 文件、RootFS、包内 Runtime 固定摘要，用同一模块化 B 内核和原有串口、离线及 FAT 身份门槛跑一次完整正常周期。验证的是新产物取件与组合链路；既有 A/B 和回滚证据基于字节等价的 payload/RootFS，仍不代表新物理环境。预期 F05_10_DIRECT_INPUT_READY、F05_10_FAT_IDENTITY_GATE=PASS、F05_10_DIRECT_DELIVERY_GATE=PASS。未修改运行源码和构建体系，不增加恢复机制，不改 main。通过后可结束当前 QEMU 工程主线，转向 F06 物理 Watchdog 的独立审计。尚有历史工作流依赖（尤其共用 exit-release.h 的旧 F03/F04 源码）、Artifact 长期保留、实际 sd-init、旧 upper 与物理准入等边界；不自动合并 main。

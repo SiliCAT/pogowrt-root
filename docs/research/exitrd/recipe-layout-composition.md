@@ -58,3 +58,18 @@ OpenWrt v25.12.0 上游 `include/rootfs.mk` 的 `prepare_rootfs` 在复制 FILES
 ## 六、F05.10 研究结论与最终收敛
 
 第二轮 Run48936938430 的普通组成功，ExitRD 组在原生 prereq-build 失败，未完成打包观察；不再尝试完善该扩展。F05.10 已证明 FAT 始终保留于 Management Root 可完成五次正常周期及晚期回滚，不需要业务根 /boot。详细见 [FAT 承载介质内聚化](fat-management-root-retention.md)。现行 Layout 静态增量仅为 /.exitrd（0755 空目录）；删除 imagebuilder.mk 与 MAKEFILES 机制，保留原生 ImageBuilder 流程和证据命名修正。重新开展普通/ExitRD 对照，观察新增路径预期仅 /.exitrd、/boot 不注入、原有文件树不变。第一轮普通与 ExitRD 镜像已经得到字节摘要，本次观察后再决定是否能复用严格匹配的 Runtime/交付绑定。观察报告不自动作实机验收结论。
+
+## 七、单锚点正式组合构建实际验收（2026-12-12）
+
+源码 6a67d153f97389f1e6aa76c0588388ea504d101e，[Run 48939954816](https://github.com/SiliCAT/pogowrt-root/actions/runs/48939954816)，四个 Job 全部成功，17/17 单元测试通过（含默认组合、不覆盖配方路径、不加载特殊 Make 扩展）。A Job150522299831 与 B Job150522299846 均使用 ImageBuilder Artifact16514817203（Run48757046846 Attempt1）。观察 Job150522644538 从实际 SquashFS 解包：A 1026、B 1027 路径；唯一新增 /.exitrd，空目录、0755、root:root、无 xattr；/boot 两组均不存在；无移除、无原路径内容/元数据/mtime 差异、无无法检查路径、无 hardlink 组；console 0600 root:root 字符设备5:1 相同。原有目录子项差异仅根增加 .exitrd。
+
+| 产物 | A：none | B：single-fat-loop-exitrd |
+|---|---|---|
+| RootFS Artifact | 16602381235 | 16602440796 |
+| Artifact SHA256 | dd0cdf05f1eef82cbcbb645ea44973158cda42ddf80fc11e62205bcb17a991e3 | 3a071bb9331ac7241796ba30855b9a7f30ef1fda35a18fcefa54e215b3209ed0 |
+| SquashFS SHA256 | aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629 | 322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a |
+| 原生 tar.gz SHA256 | e8b4ad4f66abe022654b4e1df8dd1222c63bb86c5265045f5658d00499179e32 | 348edf0d0132939123547c49de82821746885af2582f614932288947ec086720 |
+| 组装证据 Artifact | 16601618631 | 16602136369 |
+| 证据 SHA256 | 98ace6174bbcad9942fd6791f984ed6d011fda1b62eb1fa1ba98c034a0211a15 | 034556d325f3993e3e34769c7d93ce2ab1947a9759bd504c0bcc73dcefcb6bdc |
+
+比较证据 Artifact16602645322，SHA256 4ff6ca79633843345ff2f41fef2d242cecb447bcb005c0b2106b8e449bc816f8。已人工审核实际报告；ZIP 摘要为 GitHub 元数据，未独立复算。A/B 的实际 SquashFS 和原生 tar.gz SHA256 均与第一轮相应镜像一致；B 正是 F05.10 五次正常周期及故障回滚使用的镜像内容。两组组装证据上传成功，先前命名错误已解决。F05.09.03 的单锚点组装及对照验收完成；不需要重新生成不同 Runtime，现有严格匹配输入仍有效。与 Run48939954791 正式 Layout 两个字节等价的 FAT 文件一起进入 F05.10.05 新交付物独立验证。此结论限定固定 pogowrt/ImageBuilder，luci 只做夹具验证，未实际构建；任意 RootFS 的通用输入绑定及物理准入未完成。
