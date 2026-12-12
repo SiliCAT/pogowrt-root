@@ -1,6 +1,6 @@
 # F06.03 — PogoPlug V4 实验介质部署与首次启动验收底本
 
-日期：2026-12-12。性质：隔离物理实验操作底本；只准备与启动，**不执行关机/重启实验**。前置：[F06.02 收尾归档](f06-02-physical-admission.md)、[F06.01 Watchdog](audit-f06-physical-watchdog.md)、[P03.08 历史基线](evidence-p03-08-physical-watchdog.md)。本底本未在实机执行。
+日期：2026-12-12。性质：隔离物理实验操作底本；只准备与启动，**不执行关机/重启实验**。前置：[F06.02 收尾归档](f06-02-physical-admission.md)、[F06.01 Watchdog](audit-f06-physical-watchdog.md)、[P03.08 历史基线](evidence-p03-08-physical-watchdog.md)。本文件保留原始操作底本；B01–B03 实测收尾见 [物理运行期证据](evidence-f06-03-physical-runtime.md)，D01/D02 缺证及退出准入另见该归档。
 
 ## D01 — 固定输入
 
@@ -159,4 +159,4 @@ echo "OBSERVER_RC=$?"
 
 回传 D01/D02 摘要与离线检查、实际 bootargs、B01 完整串口、B02/B03 原始输出。此阶段只准准备与一次正常启动并观察，**禁止直接调用 /.exitrd/exitrd/support/exitrd reboot 或原生 reboot/halt/poweroff 来做实验**；保持实验机稳定运行直至下一轮审核。没有自动启动退出。若发生异常或必须紧急断电，记录状态，由现场操作者依实际安全条件处理，不保证已 clean。
 
-F06.03 实机基线仍 OPEN。后续先设计并批准真实 Watchdog/退出窗口观察，才进入 F06.04 受控退出及 F07 离线 FAT/EXT4 与重复启动。未改生产机、不合并 main。
+2026-12-12 更新：B01–B03 正向启动、稳态架构与 Watchdog 观察已完成并归档；D01/D02 工作机原始摘要、离线 clean 基线仍未回传，B04 交接条件尚未全部满足。F06.03 观察业务收尾，不视作无条件物理退出准入。进入 [F06.04 观察方案设计](f06-04-physical-exit-plan.md)，实际退出须另行审核批准。未改生产机、不合并 main。
