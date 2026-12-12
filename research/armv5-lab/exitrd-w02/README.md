@@ -1,0 +1,11 @@
+# W02 first breadth-first round
+
+2026-12-12. W01 is deferred. This is an isolated QEMU experiment, NOT a physical delivery. Canonical Layout and all F05.10 identity workflows remain frozen. The latter demand historical byte identity, so rendering W02 in a temporary source copy is intentional. Physical renderer compatibility is compile-tested in a second temporary copy (physical render first, W02 render second); no physical package is built.
+
+A/B/C: the same starting FAT image, kernel, RootFS, Runtime, W02 requester/controller, only final action reboot/halt/poweroff differs.
+D: both executables reject missing/invalid/extra parameters before a lock, direct lock refusal, then corrupted RAM storage.state before service convergence; no native request expected. Controlled failure is not expected to yield clean filesystems.
+E: read-only actual command inventory; isolated private mount namespace scratch symlink bind and /sbin RAM-upper overlay shadow feasibility, using inert verified scripts only, never real power commands in the probe; after namespace exit ordinary controlled reboot. The E FAT has two additional research probe files; RootFS and upper initial bytes remain the same. Shadow can hide native procd/init/mount_root bind identity: record before/after, do not deploy a working intercept merely because inert aliases execute.
+F/G/H: original native reboot/halt/poweroff on separate disposable media, deliberately observe bypass (no claim they are safe). Same starting image; serial plus offline evidence; compare with A/B/C.
+Guest halt or poweroff fallback can leave QEMU alive. Host waits for actual kernel/maintenance marker, observes for 8s, and labels intentional teardown separately; a generic timeout is not a successful exit. QMP records events, not watchdog ping data. Offline fsck -n/e2fsck -fn, marker and frozen file comparison on every independent case, never repair. Native bypass/failure may be dirty; no automatic admission based on observations. No real Orion qualification. W02.06 only feasibility/inventory in this round; production command routing, mount lifecycle and bypass policy remain separate decisions.
+
+The matrix is fail-fast false. Review actual per-case markers/order/RC and evidence, then choose only necessary second-round tests. No main merge or current physical input change.

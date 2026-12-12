@@ -1,0 +1,171 @@
+name: ExitRD W02 breadth-first exit actions
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/exitrd-nonpersistent]
+    paths:
+      - '.github/workflows/research-exitrd-w02.yml'
+      - 'research/armv5-lab/exitrd-w02/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare isolated tools
+        run: |
+          set -euo pipefail
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi cpio dosfstools mtools e2fsprogs squashfs-tools kmod binutils python3
+      - name: Retrieve frozen inputs
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/w02"
+          mkdir -p "$out"
+          cd "$out"
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > source-commit.txt
+          check() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" > "$1.json"
+            jq -e --arg digest "$2" '.digest==$digest and .expired==false' "$1.json"
+          }
+          check 16601085109 sha256:237dbf010abe47830e2c0198e9d972e826e2e5b1fc461663018cb5c1cbdd50ed
+          gh run download 48936200282 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-single-fat-loop-exitrd-rootfs-48936200282-1 --dir rootfs
+          check 16600594830 sha256:d505c913fa6587ac35ae9909a99765ee5b7fa5ec990962f4f6d280aa8d0f203a
+          gh run download 48937676885 --repo "$GITHUB_REPOSITORY" --name exitrd-f05-fat-retained-candidate --dir reference
+          (cd reference; sha256sum -c SHA256SUMS
+            printf '%s  %s\n' a5896e3b9d5010fc63c4eaea857df50ab23a765b8eb3c9cff1cf045a048951d6 boot/init c54adb63bab42ea239a1468b5aa30350ee09d25cdde6b456931acc2a8b1781b2 boot/exitrd-bootstrap.tar.gz | sha256sum -c -)
+          tar -xOf reference/boot/exitrd-bootstrap.tar.gz runtime.tar.gz > runtime.tar.gz
+          printf '%s  %s\n' 322f31850a71fc2a83b45076a08520f5d42f1762957435932b35f4b783c72f9a rootfs/pogowrt/pogowrt-root-aligned.squashfs bb1d439e2166cc81c253f733074c3e89b0711d581877319cff32994e3a08c2d2 runtime.tar.gz | sha256sum -c -
+          check 16497060495 sha256:4e00ee852155b965a6e7376fd292b058c0bcc289c912d599a5226d2877f47757
+          gh run download 48735025004 --repo "$GITHUB_REPOSITORY" --name armv5-lab-kernel --dir kernel-download
+          (cd kernel-download; sha256sum -c armv5-lab-kernel.tar.gz.sha256; tar -xzf armv5-lab-kernel.tar.gz -C ..)
+          (cd kernel; sha256sum -c SHA256SUMS)
+      - name: Render and build isolated W02 delivery
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/w02"
+          lab=research/armv5-lab/exitrd-w02
+          cp -a layouts/single-fat-loop-exitrd "$out/source"
+          python3 "$lab/render.py" "$out/source"
+          diff -ru layouts/single-fat-loop-exitrd "$out/source" > "$out/source.diff" || test "$?" = 1
+          cat "$out/source.diff"
+          gcc -Wall -Wextra -Werror -I "$lab" "$lab/action-test.c" -o "$out/action-test"
+          "$out/action-test" | tee "$out/action-test.log"
+          arm-linux-gnueabi-gcc -march=armv5te -mfloat-abi=soft -Os -static -Wall -Wextra -Werror "$lab/entry-launcher.c" -o "$out/w02-entry-launcher"
+          sh -n "$lab/entry.sh"
+          python3 -m py_compile "$lab/serial.py"
+          bash "$out/source/build-layout.sh" "$out/rootfs/pogowrt/pogowrt-root-aligned.squashfs" "$out/runtime.tar.gz" "$out/build" | tee "$out/build.log"
+          mv "$out/build/delivery" "$out/delivery"
+          # Test compatibility with the physical renderer on an isolated source copy, not a physical delivery.
+          cp -a layouts/single-fat-loop-exitrd "$out/physical-source"
+          python3 research/armv5-lab/exitrd-f06-physical/render.py "$out/physical-source"
+          python3 "$lab/render.py" "$out/physical-source"
+          for f in request transaction; do
+            arm-linux-gnueabi-gcc -march=armv5te -mfloat-abi=soft -Os -static -Wall -Wextra -Werror "$out/physical-source/$f.c" -o "$out/physical-$f"
+          done
+          sha256sum "$out"/physical-request "$out"/physical-transaction | tee "$out/physical-compile.sha256"
+      - name: Prepare one identical starting medium for all cases
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/w02"
+          bash research/armv5-lab/exitrd-f05-fat-retained/prepare.sh "$out" A | tee "$out/prepare.log"
+          fsck.fat -n "$out/lab-fat.img" | tee "$out/initial-fat.log"
+          e2fsck -fn "$out/overlay.img" | tee "$out/initial-ext4.log"
+          (cd "$out"; sha256sum lab-fat.img overlay.img initramfs.cpio.gz kernel/zImage kernel/versatile-pb.dtb delivery/boot/init delivery/boot/exitrd-bootstrap.tar.gz rootfs/pogowrt/pogowrt-root-aligned.squashfs w02-entry-launcher > w02-input.sha256)
+          cat "$out/w02-input.sha256"
+          mkdir "$out/share"
+          cp -a "$out"/{lab-fat.img,overlay.img,initramfs.cpio.gz,kernel,delivery,rootfs,w02-entry-launcher,w02-input.sha256} "$out/share/"
+      - name: Publish QEMU-only inputs for isolated matrix
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: w02-qemu-only-inputs
+          path: ${{ runner.temp }}/w02/share/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Publish build observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: w02-build-evidence
+          path: |
+            ${{ runner.temp }}/w02/*.txt
+            ${{ runner.temp }}/w02/*.json
+            ${{ runner.temp }}/w02/*.log
+            ${{ runner.temp }}/w02/*.sha256
+            ${{ runner.temp }}/w02/source.diff
+          retention-days: 30
+          if-no-files-found: error
+  matrix:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [A, B, C, D, E, F, G, H]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: w02-qemu-only-inputs
+          path: ${{ runner.temp }}/w02
+      - name: Prepare tools and verify immutable starting inputs
+        run: |
+          set -euo pipefail
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends qemu-system-arm dosfstools mtools e2fsprogs python3
+          out="$RUNNER_TEMP/w02"
+          (cd "$out"; sha256sum -c w02-input.sha256)
+          qemu-system-arm --version | tee "$out/qemu-version.txt"
+          if [[ "${{ matrix.case }}" == E ]]; then
+            # FAT is still offline. These two research files are not part of RootFS or upper.
+            mcopy -i "$out/lab-fat.img" "$out/w02-entry-launcher" ::/w02-entry-launcher
+            mcopy -i "$out/lab-fat.img" research/armv5-lab/exitrd-w02/entry.sh ::/w02-entry.sh
+          fi
+          sha256sum "$out/lab-fat.img" | tee "$out/fat-before.sha256"
+      - name: Observe independent guest lifecycle
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/w02"
+          rc=0
+          python3 research/armv5-lab/exitrd-w02/serial.py "$out" "${{ matrix.case }}" qemu-system-arm \
+            -M versatilepb -cpu arm926 -m 128M -accel tcg -display none -serial stdio -monitor none -nic none \
+            -kernel "$out/kernel/zImage" -dtb "$out/kernel/versatile-pb.dtb" -initrd "$out/initramfs.cpio.gz" \
+            -drive "file=$out/lab-fat.img,if=scsi,format=raw,cache=writeback" \
+            -append 'console=ttyAMA0,115200 rdinit=/init panic=1 exitrd.lab=1' -no-reboot 2>&1 | tee "$out/serial.log" || rc=$?
+          echo "SERIAL_EXEC_RC=$rc" | tee "$out/serial-exec.txt"
+          exit "$rc"
+      - name: Observe offline media without repair
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/w02"
+          test -f "$out/lab-fat.img"
+          bash research/armv5-lab/exitrd-w02/offline.sh "$out" 2>&1 | tee "$out/offline.log"
+          sha256sum "$out/lab-fat.img" | tee "$out/fat-after.sha256"
+      - name: Retain independent case observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: w02-case-${{ matrix.case }}
+          path: |
+            ${{ runner.temp }}/w02/*.txt
+            ${{ runner.temp }}/w02/*.json
+            ${{ runner.temp }}/w02/*.jsonl
+            ${{ runner.temp }}/w02/*.log
+            ${{ runner.temp }}/w02/*.sha256
+            ${{ runner.temp }}/w02/marker.offline
+            ${{ runner.temp }}/w02/marker.expected
+          retention-days: 30
+          if-no-files-found: error
