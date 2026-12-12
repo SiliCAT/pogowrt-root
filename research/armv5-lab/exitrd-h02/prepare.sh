@@ -7,10 +7,10 @@ case_id=$2
 image="$out/rootfs/pogowrt/pogowrt-root-aligned.squashfs"
 kernel="$out/kernel"
 delivery="$out/delivery"
-case "$case_id" in A|B|C|D|E) ;; *) exit 2;; esac
+case "$case_id" in A|B|C|D|E|F) ;; *) exit 2;; esac
 (cd "$delivery"; sha256sum -c SHA256SUMS)
-printf '%s  %s\n' 8e3bab94e614706a2a248ad49bf88e0d72a84e734daa4e49ee5f0224b342b4c8 "$delivery/boot/init" \
- d99dad177e739b9a860208e65b4d8213760d9e133b72194888eca89f54a8ea29 "$delivery/boot/exitrd-bootstrap.tar.gz" \
+printf '%s  %s\n' 409780014fc43ae8a1f25d05b5243b262e4c2fcfcc23d3ba7cde98b9923365e4 "$delivery/boot/init" \
+ f8f6b586c837a423071ba4f97326472a41c1925bb7f40f041d4a10da2dcc4ca6 "$delivery/boot/exitrd-bootstrap.tar.gz" \
  aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629 "$image" | sha256sum -c -
 sudo -n unsquashfs -no-xattrs -no-progress -processors 2 -d "$out/source-root" "$image"
 # Only the early lab initramfs gets the original OpenWrt loader closure.
@@ -53,7 +53,12 @@ if [[ "$case_id" != A ]]; then
     done < "$out/module-paths.txt"
     test -f "$dest/loop.ko" && test -f "$dest/ext4.ko"
     (cd "$dest"; sha256sum *.ko) > "$out/modules-before.sha256"
-    case "$case_id" in C) rm "$dest/loop.ko";; D) rm "$dest/ext4.ko";; esac
+    test -f "$dest/crc32c_generic.ko"
+    case "$case_id" in
+        C) rm "$dest/loop.ko";;
+        D) rm "$dest/ext4.ko";;
+        F) rm "$dest/crc32c_generic.ko";;
+    esac
     (cd "$dest"; sha256sum *.ko) > "$out/modules-actual.sha256"
 fi
 (cd "$g"; find . -print0 | sort -z | cpio --null -o -H newc --owner=0:0) | gzip -n > "$out/initramfs.cpio.gz"

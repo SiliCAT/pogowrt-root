@@ -21,6 +21,13 @@ if [ "$case_id" != A ]; then
     if "$bb" awk '$NF=="ext4"{ok=1}END{exit !ok}' /proc/filesystems; then exit 1; fi
     command -v insmod
     command -v modprobe
+    if [ "$case_id" = F ]; then
+        [ ! -e "/lib/modules/$(uname -r)/crc32c_generic.ko" ]
+        if [ -r /proc/crypto ]; then
+            if "$bb" awk '$1=="name"&&$3=="crc32c"{ok=1}END{exit !ok}' /proc/crypto; then exit 1; fi
+        fi
+        echo H02_CRC32C_PROVIDER_OMITTED
+    fi
     if [ "$case_id" = E ]; then
         insmod "/lib/modules/$(uname -r)/loop.ko" max_loop=1
         [ -r /sys/class/block/loop0/dev ] && [ ! -e /sys/class/block/loop1 ] || exit 1

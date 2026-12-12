@@ -1,4 +1,4 @@
-name: ARMv5 ExitRD H02.03 Modular Startup Controls
+name: ARMv5 ExitRD H02.05 Modular Startup Regression
 on:
   workflow_dispatch:
   push:
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [A, B, C, D, E]
+        case: [A, B, C, D, E, F]
     env:
       CASE_ID: ${{ matrix.case }}
       GH_TOKEN: ${{ github.token }}
@@ -45,9 +45,9 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$1" > "$1.json"
             jq -e --arg digest "$2" '.digest==$digest and .expired==false' "$1.json"
           }
-          check 16574569889 sha256:b0ff9967895d4350fd419a0eead360e2dbe70c8684b7e0b5c3cb6153d986b2ed
+          check 16580429847 sha256:8b7d6d3526a34787cf5976a82479def3bbfcbf78bc9355bd93a81f4e8a0b10d3
           check 16545636077 sha256:1e8a419c99cf00280cffdeefb0fe13170f11487daa4a7d74ef57522fe4f24bfd
-          gh run download 48889700024 --repo "$GITHUB_REPOSITORY" --name exitrd-layout-candidate-f05 --dir delivery
+          gh run download 48899902296 --repo "$GITHUB_REPOSITORY" --name exitrd-layout-candidate-f05 --dir delivery
           gh run download 48826882184 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-rootfs-48826882184-1 --dir rootfs
           mkdir kernel-download
           if [[ "$CASE_ID" == A ]]; then
