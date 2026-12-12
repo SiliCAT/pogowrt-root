@@ -1,0 +1,67 @@
+name: Qualify PogoWrt Lab RootFS
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/exitrd-nonpersistent]
+    paths:
+      - '.github/workflows/qualify-pogowrt-lab.yml'
+      - 'scripts/report-lab-rootfs.py'
+      - 'images/pogowrt-lab/**'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  assemble:
+    uses: ./.github/workflows/build-rootfs.yml
+    with:
+      image: pogowrt-lab
+      layout: none
+      source_run_id: '48757046846'
+      source_run_attempt: '1'
+
+  observe:
+    needs: assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Retrieve exact plain reference from prior regression
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16606787534" > evidence/plain-artifact.json
+          jq -e '.id==16606787534 and .workflow_run.id==48951248081 and .digest=="sha256:57f8b833f3003830a57f9aa62c461b62375d6e5787f1715ab48123b6457b2b3e" and .expired==false' evidence/plain-artifact.json
+          gh run download 48951248081 --repo "$GITHUB_REPOSITORY" --name pogov4-pogowrt-rootfs-48951248081-1 --dir plain
+          printf '%s  %s\n' aaa183cb110590bbaeec9d1a8288e4754c9d0a16b679f7427a084cb7a3b61629 plain/pogowrt/pogowrt-root-aligned.squashfs | sha256sum -c -
+      - name: Retrieve lab candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: pogov4-pogowrt-lab-rootfs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: lab
+      - name: Extract both actual packed trees
+        run: |
+          set -euo pipefail
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends squashfs-tools
+          sha256sum plain/pogowrt/pogowrt-root-aligned.squashfs plain/pogowrt/pogowrt-rootfs.tar.gz lab/pogowrt-lab/pogowrt-lab-root-aligned.squashfs lab/pogowrt-lab/pogowrt-lab-rootfs.tar.gz | tee evidence/rootfs.sha256
+          sudo -n unsquashfs -no-progress -processors 2 -d plain-tree plain/pogowrt/pogowrt-root-aligned.squashfs
+          sudo -n unsquashfs -no-progress -processors 2 -d lab-tree lab/pogowrt-lab/pogowrt-lab-root-aligned.squashfs
+      - name: Observe recipe and packed tree differences without a verdict
+        run: |
+          set -euo pipefail
+          sudo -n python3 scripts/report-lab-rootfs.py --plain plain-tree --lab lab-tree | tee evidence/lab-rootfs-report.json
+      - name: Upload independent comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pogowrt-lab-rootfs-comparison
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 30
