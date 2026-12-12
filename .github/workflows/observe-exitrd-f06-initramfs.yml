@@ -27,7 +27,7 @@ jobs:
           git rev-parse HEAD > "$out/source-commit.txt"
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
           sudo -n apt-get "${apt_sources[@]}" update
-          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends python3 cpio qemu-user-static kmod
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends python3 cpio qemu-user-static kmod binutils file
           python3 research/armv5-lab/exitrd-f06-observe/diagnose-uimage.py --self-test | tee "$out/fixture.log"
       - name: Retrieve frozen physical firmware only
         env:
@@ -59,7 +59,28 @@ jobs:
           sudo -n install -m 0755 "$(command -v qemu-arm-static)" "$root/.f06-qemu-arm"
           rc=0
           sudo -n chroot --userspec=65534:65534 "$root" /.f06-qemu-arm /bin/busybox --list > "$out/early-applets.txt" 2> "$out/early-applets-error.txt" || rc=$?
-          printf 'busybox_list_rc=%s\n' "$rc" | tee "$out/early-applets-result.txt"
+          printf 'chroot_busybox_list_rc=%s\n' "$rc" | tee "$out/early-applets-result.txt"
+          cat "$out/early-applets-error.txt"
+          # Record the extracted ELF and loader before trying a second, non-root
+          # QEMU-user invocation with the same frozen initramfs as its prefix.
+          {
+            file "$root/bin/busybox" "$(command -v qemu-arm-static)"
+            readelf -l "$root/bin/busybox"
+            ls -ld "$root" "$root/bin" "$root/lib"
+            ls -l "$root/lib/ld-musl-arm.so.1" "$root/lib/libc.so"
+            sha256sum "$root/bin/busybox"
+          } | tee "$out/early-elf.log"
+          printf '%s  %s\n' cd6cce43e314f64d215b43854ec032400d427bce0ff88cb33ac92f33daa22417 "$root/bin/busybox" | sha256sum -c -
+          if [[ "$rc" != 0 ]]; then
+            cp "$out/early-applets.txt" "$out/chroot-applets.txt"
+            rc=0
+            qemu-arm-static -cpu arm926 -L "$root" "$root/bin/busybox" --list > "$out/early-applets.txt" 2> "$out/prefix-applets-error.txt" || rc=$?
+            cat "$out/prefix-applets-error.txt"
+            printf 'prefix_busybox_list_rc=%s\n' "$rc" | tee -a "$out/early-applets-result.txt"
+          fi
+          printf 'busybox_list_rc=%s\n' "$rc" | tee -a "$out/early-applets-result.txt"
+          applet_rc=$rc
+          jq '[.[] | select(.type=="l" and (.path|test("^(bin|sbin)/")))]' "$out/early-inventory.json" > "$out/early-symlinks.json"
           for applet in awk tr sha256sum mkdir mount tar mv rm rmdir stat sleep switch_root; do
             if grep -Fxq "$applet" "$out/early-applets.txt"; then
               printf '%s\tPRESENT\n' "$applet"
@@ -74,7 +95,8 @@ jobs:
               deps=$(modinfo -F depends "$file" 2>> "$out/modinfo-errors.log") || rc=$?
               printf '%s\t%s\t%s\n' "${file#"$root/"}" "$rc" "$deps"
             done < "$out/modules-paths.txt" > "$out/module-dependencies.txt"
-            for name in loop ext4 jbd2 mbcache crc32c_generic libcrc32c crc16 squashfs overlay; do
+            find "$root/lib/modules" -name modules.builtin -type f -exec cat {} + | tee "$out/modules-builtin.txt"
+            for name in loop ext4 jbd2 mbcache crc32c crc32c_generic libcrc32c crc16 squashfs overlay; do
               printf '\n===== %s =====\n' "$name"
               while IFS= read -r file; do
                 printf '%s\n' "${file#"$root/"}"
@@ -84,7 +106,11 @@ jobs:
           else
             printf 'Module tree not observed\n' | tee "$out/early-modinfo.log"
           fi
-          printf 'Static observation only; no module insertion, hardware execution or deployment admission.\n'
+          printf 'Static observation and QEMU user-mode applet probe only; no module insertion, hardware execution or deployment admission.\n'
+          if [[ "$applet_rc" != 0 ]]; then
+            echo "O07 applet enumeration remains unavailable" >&2
+            exit 2
+          fi
       - name: Upload independent observation evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
