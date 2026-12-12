@@ -36,9 +36,10 @@ def entry(data, pos, origin):
     if not 1 <= ns <= 4096 or name_end > len(data):
         raise ValueError("invalid name size")
     name_bytes = data[pos+110:name_end]
-    if name_bytes[-1:] != b"\0" or b"\0" in name_bytes[:-1]:
-        raise ValueError("invalid name terminator")
-    name = name_bytes[:-1].decode("utf-8", "surrogateescape")
+    name_part, sep, name_pad = name_bytes.partition(b"\0")
+    if not sep or not name_part or any(name_pad):
+        raise ValueError("invalid name terminator or padding")
+    name = name_part.decode("utf-8", "surrogateescape")
     body_start = origin + align4(name_end-origin)
     end = body_start + size
     nxt = origin + align4(end-origin)
