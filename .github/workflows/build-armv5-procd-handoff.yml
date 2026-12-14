@@ -23,12 +23,12 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/phr-build" "$RUNNER_TEMP/phr-work"
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
-          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" update 2>&1 | tee "$RUNNER_TEMP/phr-build/apt-update.log"
           sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends \
-            build-essential clang flex bison g++ gawk gcc-multilib gettext git \
+            build-essential clang flex bison g++ gawk gettext git \
             libncurses-dev libssl-dev python3 python3-setuptools rsync swig unzip \
             zlib1g-dev file wget curl ca-certificates zstd patch quilt cmake \
-            gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi squashfs-tools
+            gcc-arm-linux-gnueabi libc6-dev-armel-cross binutils-arm-linux-gnueabi squashfs-tools 2>&1 | tee "$RUNNER_TEMP/phr-build/apt-install.log"
       - name: PHR00-02 Build original, rebuilt, patched and static observer
         run: |
           set -euo pipefail
