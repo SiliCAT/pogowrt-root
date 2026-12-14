@@ -35,24 +35,47 @@ printf 'CONFIG_PACKAGE_procd=m\n# CONFIG_ALL_KMODS is not set\n# CONFIG_ALL_NONS
 make defconfig
 cp .config "$out/sdk.config"
 grep -E '^CONFIG_PACKAGE_procd=[ym]$' .config
-make -j2 package/feeds/base/procd/compile V=s
+# Retain the SDK's prepared source and stripped APK payload for this
+# research build. SDK auto-remove otherwise deletes both after packaging.
+# Keep the same override for P1 and P2; do not change the package recipe.
+sdk_make=(make CONFIG_AUTOREMOVE=)
+source_name=procd-2026.02.20~2881a59f
+package_name="$source_name-r1.apk"
+package_path="bin/packages/arm_xscale/base/$package_name"
 copy_procd() {
+    local dest=$1
     local -a candidates
-    mapfile -t candidates < <(find build_dir -type f -path '*/ipkg-*/procd/sbin/procd' | sort)
+    mapfile -t candidates < <(find build_dir -type f -path '*/procd-default/procd-*/ipkg-arm_xscale/procd/sbin/procd' | sort)
     printf 'PACKAGE_BINARY_CANDIDATE=%s\n' "${candidates[@]}"
     [[ ${#candidates[@]} == 1 ]]
-    cp "${candidates[0]}" "$1"
+    # ipkg-arm_xscale is the stripped payload used by apk mkpkg;
+    # .pkgdir is the staging copy, not the actual APK input.
+    cp "${candidates[0]}" "$dest/procd"
+    cp "$package_path" "$dest/$package_name"
+    sha256sum "$dest/procd" "$dest/$package_name"
 }
-copy_procd "$out/procd/rebuilt/procd"
-mapfile -t sources < <(find build_dir -type f -path '*/procd-*/state.c' | sort)
+test ! -e "$package_path"
+"${sdk_make[@]}" -j2 package/feeds/base/procd/compile V=s
+copy_procd "$out/procd/rebuilt"
+
+# Generate the patch from the exact prepared P1 source, before cleaning.
+mapfile -t sources < <(find build_dir -type f -path "*/procd-default/$source_name/state.c" | sort)
+printf 'PREPARED_SOURCE_CANDIDATE=%s\n' "${sources[@]}"
 [[ ${#sources[@]} == 1 ]]
-python3 "$here/make-patch.py" "${sources[0]}" > "$out/patches/handoff.patch"
+cp "${sources[0]}" "$out/patches/state.c.original"
+python3 "$here/make-patch.py" "$out/patches/state.c.original" > "$out/patches/handoff.patch"
+# Exercise the generated patch against the frozen source before rebuilding.
+# This is a patch application operation, not a guest acceptance report.
+patch --batch --forward -o "$out/patches/state.c.patched" "$out/patches/state.c.original" < "$out/patches/handoff.patch"
 mkdir -p "$recipe/patches"
 test ! -e "$recipe/patches/999-phr-handoff.patch"
 cp "$out/patches/handoff.patch" "$recipe/patches/999-phr-handoff.patch"
-make package/feeds/base/procd/clean V=s
-make -j2 package/feeds/base/procd/compile V=s
-copy_procd "$out/procd/handoff/procd"
+"${sdk_make[@]}" package/feeds/base/procd/clean V=s
+# The clean target may leave a packaged APK in bin/; remove that exact
+# research output so that it cannot be mistaken for the P2 artifact.
+rm -f "$package_path"
+"${sdk_make[@]}" -j2 package/feeds/base/procd/compile V=s
+copy_procd "$out/procd/handoff"
 for name in original rebuilt handoff; do
     readelf -h -l -d -A "$out/procd/$name/procd" > "$out/elf/$name.txt"
     stat -c '%n %s bytes' "$out/procd/$name/procd"

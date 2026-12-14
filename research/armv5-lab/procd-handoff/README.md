@@ -9,7 +9,12 @@ procd startup uses controlled inittab/S/K/ubus, not full init/preinit.
 The release SDK base feed must be pinned; verify procd recipe source
 revision and mirror hash, record actual feed HEAD and SDK configuration.
 P0 official binary, P1 unmodified rebuilt binary, P2 same recipe with
-reviewable generated patch. Build artifact frozen before QEMU matrix.
+reviewable generated patch. The research SDK build uses CONFIG_AUTOREMOVE=
+for both P1 and P2 to retain the prepared source and stripped APK payload.
+Each rebuilt variant archives its own actual APK and extracted ELF; the
+original/patched source and generated patch are archived for review.
+The APKs are lab artifacts, not production update packages.
+Build artifact frozen before QEMU matrix.
 
 First push on research/phr-armv5 explicitly triggers build and five
 independent cases: 10A original, 10B rebuilt, 10C patched-disabled,
