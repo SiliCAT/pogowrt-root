@@ -1,0 +1,31 @@
+#!/bin/busybox sh
+set -eu
+bb=/bin/busybox
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+trap 'echo PHR_BOOT_ERROR; while :; do /bin/busybox sleep 5; done' EXIT
+[ "$$" = 1 ]
+"$bb" mount -t devtmpfs devtmpfs /dev
+"$bb" mount -t proc proc /proc
+"$bb" mount -t sysfs sysfs /sys
+"$bb" mkdir /live
+"$bb" mount -t tmpfs -o mode=0755,size=48m tmpfs /live
+for p in /*; do
+    case "$p" in /live|/dev|/proc|/sys|/tmp|/init|/phr-controller) continue;; esac
+    "$bb" cp -a "$p" /live/
+done
+"$bb" mkdir -p /live/dev /live/proc /live/sys /live/tmp /live/.management
+"$bb" chmod 1777 /live/tmp
+"$bb" mount -t tmpfs -o mode=0755,size=8m tmpfs /live/.management
+"$bb" cp /phr-controller /live/.management/handoff-controller
+"$bb" mkdir -p /live/tmp/run/ubus /live/tmp/shm
+if "$bb" grep -q '^ubus:' /live/etc/passwd; then
+    uid=$("$bb" awk -F: '$1=="ubus"{print $3}' /live/etc/passwd)
+    gid=$("$bb" awk -F: '$1=="ubus"{print $4}' /live/etc/passwd)
+    "$bb" chown "$uid:$gid" /live/tmp/run/ubus
+fi
+"$bb" mount -o move /dev /live/dev
+"$bb" mount -o move /proc /live/proc
+"$bb" mount -o move /sys /live/sys
+echo PHR_NATIVE_PROCD_EXEC
+trap - EXIT
+exec "$bb" switch_root /live /sbin/procd -d 4 -S -R /lab/rc.d -I /lab/init.d

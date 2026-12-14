@@ -1,0 +1,7 @@
+SDK_NAME=openwrt-sdk-25.12.0-kirkwood-generic_gcc-14.3.0_musl_eabi.Linux-x86_64.tar.zst
+SDK_SHA256=af8db57c82792103f58ba7458d2891f661097c65a42896a7cd8dda6bbcde9c26
+SDK_URL=https://downloads.openwrt.org/releases/25.12.0/targets/kirkwood/generic
+PROCD_REV=2881a59f304326cf0a71c849738d052ba317b4cb
+PROCD_MIRROR_HASH=123c54964fd8048931002bd74181335dfcbff8ed949af2055e367e03180fe287
+ORIGINAL_SHA256=8cdb52b93c4a70d138e4fd397f9e3e6a2ad8268c6257790be9c8ffd4a104f45a
+ROOTFS_SHA256=6e7b504e77ef2f9cf076b5b10aa36304eb9e5faa330daf98eeb7ba9b6fbe6bdf

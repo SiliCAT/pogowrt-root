@@ -1,0 +1,98 @@
+name: PHR ARMv5 baseline and handoff smoke
+on:
+  workflow_call:
+    inputs:
+      build_run_id:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Run ID containing the completed PHR build artifact
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  experiment:
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [10A, 10B, 10C, 20L-R, 20E-R]
+    name: PHR ${{ matrix.case }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare host and evidence directory
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/phr-evidence/kernel-download"
+          git rev-parse HEAD > "$RUNNER_TEMP/phr-evidence/source-commit.txt"
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" update
+          sudo -n apt-get "${apt_sources[@]}" install -y --no-install-recommends \
+            qemu-system-arm cpio squashfs-tools
+          qemu-system-arm --version
+      - name: Retrieve exact PHR build artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: phr-armv5-build
+          path: ${{ runner.temp }}/phr-build
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+      - name: Retrieve frozen QEMU kernel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phr-evidence"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48735025004" > "$out/kernel-run.json"
+          jq -e '.conclusion=="success" and .path==".github/workflows/build-armv5-lab-kernel.yml"' "$out/kernel-run.json"
+          gh run download 48735025004 --repo "$GITHUB_REPOSITORY" --name armv5-lab-kernel --dir "$out/kernel-download"
+          cd "$out/kernel-download"
+          sha256sum -c armv5-lab-kernel.tar.gz.sha256
+          tar -xzf armv5-lab-kernel.tar.gz
+          cd kernel
+          sha256sum -c SHA256SUMS
+          grep -Fx '6.12.71-armv5lab' kernelrelease
+          printf '%s  %s\n' \
+            582e6dead1232dda4d56f84d24e2ecc1e19c77dc0b354728c67f92c4003c9d30 zImage \
+            c206bc0262f5573d19b640473b989c6b72a35b3171c70ff33add562e951cd216 versatile-pb.dtb \
+            e267b8435dacbc94ed6c082bf80b6a2a6db85694d118b78679306785f032327d config | sha256sum -c -
+      - name: Prepare independent RAM-only guest
+        env:
+          CASE_ID: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phr-evidence"
+          cp "$RUNNER_TEMP/phr-build/SHA256SUMS" "$out/build.sha256"
+          bash research/armv5-lab/procd-handoff/prepare.sh "$out" "$RUNNER_TEMP/phr-build" "$CASE_ID" 2>&1 | tee "$out/prepare.log"
+      - name: Execute and observe
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phr-evidence"
+          bash research/armv5-lab/procd-handoff/run.sh "$out" "$out/kernel-download/kernel" 2>&1 | tee "$out/platform.log"
+      - name: Archive independent evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/phr-evidence"
+          mkdir -p "$out"
+          cd "$out"
+          find . -maxdepth 1 -type f \( -name '*.log' -o -name '*.txt' -o -name '*.json' -o -name '*.sha256' \) -print0 | sort -z | tar --null -T - -czf "$RUNNER_TEMP/phr-evidence.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum phr-evidence.tar.gz > phr-evidence.tar.gz.sha256
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: phr-evidence-${{ matrix.case }}
+          path: |
+            ${{ runner.temp }}/phr-evidence.tar.gz
+            ${{ runner.temp }}/phr-evidence.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30

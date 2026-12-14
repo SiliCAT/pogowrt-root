@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+[ "$1" = boot ]
+printf 'ready\n' > /tmp/phr-sysinit
+echo PHR_SYSINIT > /dev/console
